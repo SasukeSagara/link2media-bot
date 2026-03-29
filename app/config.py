@@ -1,0 +1,84 @@
+"""Настройки из переменных окружения (pydantic-settings)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """
+    Имена переменных окружения — как раньше (BOT_TOKEN, TELEGRAM_CACHE_CHAT_ID, …).
+    Опционально читается файл `.env` в рабочей директории (если есть);
+    переменные среды имеют приоритет над файлом.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        env_ignore_empty=True,
+    )
+
+    bot_token: str = Field(
+        ...,
+        min_length=1,
+        description="Токен Telegram-бота",
+        validation_alias="BOT_TOKEN",
+    )
+    log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
+    cache_chat_id: int | None = Field(
+        default=None,
+        description="Канал/супергруппа для кэша inline",
+        validation_alias="TELEGRAM_CACHE_CHAT_ID",
+    )
+    inline_timeout_sec: float = Field(default=9.0, validation_alias="INLINE_TIMEOUT_SEC")
+    download_workers: int = Field(default=2, ge=1, le=32, validation_alias="DOWNLOAD_WORKERS")
+    allowed_user_ids: frozenset[int] | None = Field(
+        default=None,
+        description="Пусто — все пользователи; иначе только перечисленные id",
+        validation_alias="ALLOWED_USER_IDS",
+    )
+    send_original_caption: bool = Field(
+        default=True,
+        validation_alias="SEND_ORIGINAL_CAPTION",
+    )
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper_log_level(cls, v: Any) -> str:
+        if isinstance(v, str):
+            return v.strip().upper()
+        return str(v).upper()
+
+    @field_validator("allowed_user_ids", mode="before")
+    @classmethod
+    def _parse_allowed_user_ids(cls, v: Any) -> frozenset[int] | None:
+        if v is None or v == "":
+            return None
+        if isinstance(v, frozenset):
+            return v if len(v) else None
+        if isinstance(v, (set, list, tuple)):
+            ids = frozenset(int(x) for x in v)
+            return ids if ids else None
+        s = str(v).strip()
+        if not s:
+            return None
+        out: set[int] = set()
+        for part in s.replace(";", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                out.add(int(part))
+            except ValueError:
+                continue
+        return frozenset(out) if out else None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
