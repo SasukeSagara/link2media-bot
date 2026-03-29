@@ -1,11 +1,10 @@
-"""Абстракция источника видео."""
+"""Абстракция источника медиа."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Protocol
 
-from app.meta import VideoMeta
+from app.download_result import DownloadResult
 
 
 class MediaSource(Protocol):
@@ -16,5 +15,5 @@ class MediaSource(Protocol):
         """Возвращает URL из текста или None."""
         ...
 
-    def download(self, url: str, *, inline: bool) -> tuple[Path | None, VideoMeta]:
+    def download(self, url: str, *, inline: bool) -> DownloadResult:
         ...

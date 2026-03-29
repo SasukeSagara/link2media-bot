@@ -35,15 +35,19 @@ class Settings(BaseSettings):
         description="Канал/супергруппа для кэша inline",
         validation_alias="TELEGRAM_CACHE_CHAT_ID",
     )
-    inline_timeout_sec: float = Field(default=9.0, validation_alias="INLINE_TIMEOUT_SEC")
-    download_workers: int = Field(default=2, ge=1, le=32, validation_alias="DOWNLOAD_WORKERS")
+    inline_timeout_sec: float = Field(
+        default=9.0, validation_alias="INLINE_TIMEOUT_SEC"
+    )
+    download_workers: int = Field(
+        default=2, ge=1, le=32, validation_alias="DOWNLOAD_WORKERS"
+    )
     allowed_user_ids: frozenset[int] | None = Field(
         default=None,
         description="Пусто — все пользователи; иначе только перечисленные id",
         validation_alias="ALLOWED_USER_IDS",
     )
     send_original_caption: bool = Field(
-        default=True,
+        default=False,
         validation_alias="SEND_ORIGINAL_CAPTION",
     )
 

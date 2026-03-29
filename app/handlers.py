@@ -6,10 +6,14 @@ import asyncio
 import logging
 import uuid
 from functools import partial
+from pathlib import Path
+from typing import Any
 
 from telegram import (
     InlineQueryResultArticle,
     InlineQueryResultCachedVideo,
+    InputMediaPhoto,
+    InputMediaVideo,
     InputTextMessageContent,
     Update,
 )
@@ -19,10 +23,96 @@ from telegram.ext import ContextTypes
 
 from app.access import deny_inline_answer, deny_message, is_user_allowed
 from app.config import get_settings
+from app.download_result import DownloadResult
 from app.queue import DownloadQueue
 from app.sources.registry import resolve_url_from_text
+from app.ytdlp_download import MAX_PHOTO_BYTES, MAX_VIDEO_BYTES
 
 logger = logging.getLogger(__name__)
+
+# Telegram: в одном альбоме от 2 до 10 элементов; больше — несколько сообщений
+TELEGRAM_ALBUM_MAX = 10
+
+_VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
+
+
+def _is_video_file(p: Path) -> bool:
+    return p.suffix.lower() in _VIDEO_SUFFIX
+
+
+def _filter_gallery_paths(paths: list[Path]) -> list[Path]:
+    good: list[Path] = []
+    for p in paths:
+        if not p.is_file():
+            continue
+        sz = p.stat().st_size
+        if _is_video_file(p):
+            if sz <= MAX_VIDEO_BYTES:
+                good.append(p)
+        else:
+            if sz <= MAX_PHOTO_BYTES:
+                good.append(p)
+    return good
+
+
+def _unlink_paths(paths: tuple[Path, ...] | list[Path]) -> None:
+    for p in paths:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+async def _send_gallery_to_message(
+    msg,
+    paths: list[Path],
+    *,
+    caption: str | None,
+) -> None:
+    if not paths:
+        await msg.reply_text("Не удалось подготовить файлы для Telegram (размер или формат).")
+        return
+
+    caption_used = False
+
+    def _take_caption() -> str | None:
+        nonlocal caption_used
+        if not caption or caption_used:
+            return None
+        caption_used = True
+        return caption
+
+    for i in range(0, len(paths), TELEGRAM_ALBUM_MAX):
+        chunk = paths[i:i + TELEGRAM_ALBUM_MAX]
+        if len(chunk) == 1:
+            p = chunk[0]
+            cap = _take_caption()
+            if _is_video_file(p):
+                with p.open("rb") as f:
+                    await msg.reply_video(video=f, caption=cap, supports_streaming=True)
+            else:
+                with p.open("rb") as f:
+                    await msg.reply_photo(photo=f, caption=cap)
+            continue
+
+        media: list[Any] = []
+        files_to_close: list[Any] = []
+        try:
+            for j, p in enumerate(chunk):
+                cap_j = _take_caption() if j == 0 else None
+                fh = p.open("rb")
+                files_to_close.append(fh)
+                if _is_video_file(p):
+                    media.append(InputMediaVideo(media=fh, caption=cap_j))
+                else:
+                    media.append(InputMediaPhoto(media=fh, caption=cap_j))
+            await msg.reply_media_group(media=media)
+        finally:
+            for fh in files_to_close:
+                try:
+                    fh.close()
+                except OSError:
+                    pass
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -40,10 +130,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "(нужен /start у бота)."
         )
     await update.effective_message.reply_text(
-        "Пришлите ссылку на видео — скачаю и отправлю.\n\n"
-        "Поддерживаются сайты, которые умеет yt-dlp (TikTok, Instagram*, YouTube Shorts и др.).\n"
+        "Пришлите ссылку — скачаю видео или альбом (фото/карусель), если yt-dlp это отдаёт.\n\n"
+        "Поддерживаются сайты из yt-dlp (TikTok, Instagram*, YouTube Shorts и др.).\n"
         "В любом чате: @%s и вставьте ссылку.\n"
-        "Inline грузит файл через Telegram, как в личке.\n\n"
+        "Альбомы в inline лучше открывать бота в личку.\n\n"
         "*Instagram может требовать cookies — см. документацию yt-dlp."
         % (context.bot.username or "бот",)
         + cache_hint
@@ -68,28 +158,44 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     url, source = resolved
 
-    await msg.chat.send_action(ChatAction.UPLOAD_VIDEO)
+    await msg.chat.send_action(ChatAction.UPLOAD_DOCUMENT)
     dq: DownloadQueue = context.bot_data["download_queue"]
 
     try:
-        path, meta = await dq.submit(partial(source.download, url, inline=False))
+        result: DownloadResult = await dq.submit(partial(source.download, url, inline=False))
     except Exception:
         logger.exception("очередь: ошибка загрузки")
         await msg.reply_text("Ошибка при загрузке. Попробуйте позже.")
         return
 
+    s = get_settings()
+    cap = result.meta.caption if s.send_original_caption else None
+
+    if result.kind == "gallery":
+        paths = _filter_gallery_paths(list(result.gallery_paths))
+        try:
+            if not paths:
+                await msg.reply_text(
+                    "Альбом слишком тяжёлый для лимитов Telegram или пустой. "
+                    "Попробуйте другую ссылку."
+                )
+                return
+            await _send_gallery_to_message(msg, paths, caption=cap)
+        finally:
+            _unlink_paths(result.gallery_paths)
+        return
+
+    path = result.video_path
     if not path:
         await msg.reply_text("Не удалось скачать видео. Проверьте ссылку или попробуйте позже.")
         return
-    s = get_settings()
     try:
         size = path.stat().st_size
-        if size > 50 * 1024 * 1024:
+        if size > MAX_VIDEO_BYTES:
             await msg.reply_text(
                 "Файл больше 50 МБ — Telegram не примет такое видео от бота."
             )
             return
-        cap = meta.caption if s.send_original_caption else None
         with path.open("rb") as f:
             await msg.reply_video(
                 video=f,
@@ -135,11 +241,11 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     url, source = resolved
     dq: DownloadQueue = context.bot_data["download_queue"]
 
-    async def _job():
+    async def _job() -> DownloadResult:
         return await dq.submit(partial(source.download, url, inline=True))
 
     try:
-        path, meta = await asyncio.wait_for(_job(), timeout=s.inline_timeout_sec)
+        result = await asyncio.wait_for(_job(), timeout=s.inline_timeout_sec)
     except asyncio.TimeoutError:
         await q.answer(
             [
@@ -155,6 +261,25 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
         return
 
+    if result.kind == "gallery":
+        _unlink_paths(result.gallery_paths)
+        n = len(result.gallery_paths)
+        await q.answer(
+            [
+                InlineQueryResultArticle(
+                    id=str(uuid.uuid4()),
+                    title=f"Альбом ({n} файлов)",
+                    description="Откройте бота в личку — в inline альбомы не отправляются",
+                    input_message_content=InputTextMessageContent(message_text=url),
+                )
+            ],
+            cache_time=0,
+            is_personal=True,
+        )
+        return
+
+    path = result.video_path
+    meta = result.meta
     if not path:
         await q.answer(
             [
@@ -174,7 +299,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user_id = q.from_user.id
 
     try:
-        if path.stat().st_size > 50 * 1024 * 1024:
+        if path.stat().st_size > MAX_VIDEO_BYTES:
             await q.answer(
                 [
                     InlineQueryResultArticle(

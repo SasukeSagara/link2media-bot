@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-from app.meta import VideoMeta
-from app.ytdlp_download import download_media
+from app.download_result import DownloadResult
+from app.ytdlp_download import download_unified
 
 # Первая похожая на URL подстрока; TikTok обрабатывается источником с большим priority
 _URL_RE = re.compile(r"(https?://[^\s]+)", re.IGNORECASE)
@@ -22,5 +21,5 @@ class GenericYtDlpSource:
             return None
         return m.group(1).rstrip(").,]")
 
-    def download(self, url: str, *, inline: bool) -> tuple[Path | None, VideoMeta]:
-        return download_media(url, inline=inline)
+    def download(self, url: str, *, inline: bool) -> DownloadResult:
+        return download_unified(url, inline=inline)
