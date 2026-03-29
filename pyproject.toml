@@ -1,0 +1,10 @@
+[project]
+name = "tg-tiktok-downloader"
+version = "0.1.0"
+description = "Telegram-бот: TikTok по ссылке + inline"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "python-telegram-bot>=21.0",
+    "yt-dlp>=2024.1.0",
+]

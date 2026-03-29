@@ -1,0 +1,10 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    # Переменные подставляются из .env рядом с compose (docker compose подхватывает сам)
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN in .env or export in shell}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TELEGRAM_CACHE_CHAT_ID: ${TELEGRAM_CACHE_CHAT_ID:-}
+      INLINE_TIMEOUT_SEC: ${INLINE_TIMEOUT_SEC:-9}
