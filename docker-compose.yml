@@ -22,11 +22,15 @@ services:
       NETWORK_RETRY_BASE_DELAY_SEC: ${NETWORK_RETRY_BASE_DELAY_SEC:-0.5}
       TEMP_DIR_PREFIX: ${TEMP_DIR_PREFIX:-ttd_job_}
       ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
-      SEND_ORIGINAL_CAPTION: ${SEND_ORIGINAL_CAPTION:-true}
+      SEND_ORIGINAL_CAPTION: ${SEND_ORIGINAL_CAPTION:-false}
       PREFER_VIDEO_NOTE: ${PREFER_VIDEO_NOTE:-false}
       USER_PREFS_DB_PATH: ${USER_PREFS_DB_PATH:-/data/user_prefs.sqlite3}
+      DEFAULT_LOCALE: ${DEFAULT_LOCALE:-en}
+      SUPPORTED_LOCALES: ${SUPPORTED_LOCALES:-en,ru}
     volumes:
-      - user_prefs_data:/data
+      # По умолчанию используем named volume.
+      # Для bind mount укажите, например: USER_PREFS_VOLUME=./data
+      - ${USER_PREFS_VOLUME:-user_prefs_data}:/data
 
 volumes:
   user_prefs_data:

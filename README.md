@@ -1,33 +1,36 @@
 # tg-tiktok-downloader
 
-Telegram-бот для скачивания медиа по ссылкам (видео и галереи) с поддержкой inline-режима.
+[![GitHub stars](https://img.shields.io/github/stars/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/issues)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://www.python.org/)
+[![uv](https://img.shields.io/badge/package%20manager-uv-6e56cf?style=flat-square)](https://docs.astral.sh/uv/)
 
-- Python 3.11+
-- Асинхронная обработка через очередь задач
-- Архитектура со слоями `presentation` / `application` / `domain` / `infrastructure`
-- Конфигурация через `env` (`pydantic-settings`)
+Telegram-бот для скачивания медиа по ссылкам (видео и галереи) с поддержкой inline-режима, персональных настроек и i18n.
 
-## О проекте
+## Что умеет бот
 
-Бот принимает ссылку, выбирает подходящий источник, скачивает медиа через `yt-dlp` и отправляет результат в Telegram.  
-Для inline-сценария используется кэширование `file_id`, чтобы пересылка была быстрее и стабильнее.
-
-## Возможности
-
-- Поддержка TikTok и generic HTTP(S) ссылок, совместимых с `yt-dlp`
-- Автоматический выбор: видео или галерея
-- Inline-режим с graceful fallback для неподдерживаемых сценариев
-- Ограничение доступа по whitelist (`ALLOWED_USER_IDS`)
-- Настраиваемые лимиты и retry-политика через env
-- Персональные настройки через `/settings` (caption/video note)
-- Correlation id (`job`) в логах и метрики очереди
+- Принимает URL, выбирает источник и скачивает медиа через `yt-dlp`.
+- Отправляет результат как видео или медиагалерею в зависимости от контента.
+- Поддерживает inline-режим с кэшированием `file_id` через `TELEGRAM_CACHE_CHAT_ID`.
+- Даёт пользователю персональные настройки через `/settings`:
+  - `SEND_ORIGINAL_CAPTION`;
+  - `PREFER_VIDEO_NOTE`;
+  - `INTERFACE_LANGUAGE` (`en`/`ru`).
+- Поддерживает ограничение доступа (`ALLOWED_USER_IDS`), retry-политику и лимиты размера медиа.
 
 ## Быстрый старт
 
-### Локально (uv)
+### 1) Локальный запуск (uv)
 
 ```bash
 uv sync
+```
+
+Linux/macOS:
+
+```bash
+export BOT_TOKEN="your_token"
 uv run python main.py
 ```
 
@@ -38,43 +41,101 @@ $env:BOT_TOKEN="your_token"
 uv run python main.py
 ```
 
-### Docker
+### 2) Запуск через Docker
 
 ```bash
 docker compose up -d --build
 ```
 
+Перед запуском создайте `.env` рядом с `docker-compose.yml` (можно взять `env.example`).
+Для данных пользовательских настроек:
+
+- `USER_PREFS_VOLUME=user_prefs_data` (по умолчанию, named volume);
+- `USER_PREFS_VOLUME=./data` (bind mount на локальную директорию, удобно для dev).
+
+## Основные команды
+
+```bash
+uv sync
+uv run python main.py
+uv run pytest
+docker compose up -d --build
+```
+
 ## Конфигурация
 
-Полный список параметров: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)
+Полный список: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).  
+Шаблон переменных: [`env.example`](env.example).
 
-Основные переменные:
+Ключевые параметры:
 
-- `BOT_TOKEN`
-- `TELEGRAM_CACHE_CHAT_ID`
-- `DOWNLOAD_WORKERS`
-- `MAX_QUEUE_SIZE`
-- `INLINE_TIMEOUT_SEC`
-- `MAX_VIDEO_BYTES`
-- `MAX_PHOTO_BYTES`
-- `NETWORK_RETRY_ATTEMPTS`
-- `SEND_ORIGINAL_CAPTION`
-- `PREFER_VIDEO_NOTE`
-- `USER_PREFS_DB_PATH`
-- `DEFAULT_LOCALE`
-- `SUPPORTED_LOCALES`
+| Переменная | Обязательная | Default | Назначение |
+|---|---|---|---|
+| `BOT_TOKEN` | Да | — | Токен Telegram-бота |
+| `TELEGRAM_CACHE_CHAT_ID` | Нет | `None` | Чат для кэша inline `file_id` |
+| `DOWNLOAD_WORKERS` | Нет | `2` | Кол-во воркеров очереди |
+| `MAX_QUEUE_SIZE` | Нет | `100` | Максимальный размер очереди |
+| `INLINE_TIMEOUT_SEC` | Нет | `9.0` | Таймаут inline-скачивания |
+| `MAX_VIDEO_BYTES` | Нет | `52428800` | Лимит видео для отправки |
+| `MAX_PHOTO_BYTES` | Нет | `10485760` | Лимит фото для галереи |
+| `SEND_ORIGINAL_CAPTION` | Нет | `false` | Дефолт отправки оригинального caption |
+| `PREFER_VIDEO_NOTE` | Нет | `false` | Дефолт предпочтения video note |
+| `DEFAULT_LOCALE` | Нет | `en` | Дефолтная локаль интерфейса |
+| `SUPPORTED_LOCALES` | Нет | `en,ru` | Поддерживаемые локали |
+| `USER_PREFS_DB_PATH` | Нет | `data/user_prefs.sqlite3` | SQLite БД персональных оверрайдов |
 
-Смотрите пример: [`env.example`](env.example)
+Примечание для Docker: если нужен кастомный язык интерфейса, явно передайте `DEFAULT_LOCALE` и `SUPPORTED_LOCALES` через `.env` для `docker compose`.
 
-## Персональные настройки
+## Архитектура
 
-Команда `/settings` открывает меню персональных оверрайдов пользователя:
+```mermaid
+flowchart LR
+    U[Telegram Update] --> P[presentation/telegram]
+    P --> A[application]
+    A --> D[domain]
+    A --> I[infrastructure]
+    I --> S[(SQLite prefs)]
+    I --> Q[(Download Queue)]
+    I --> Y[yt-dlp adapters]
+```
 
-- `SEND_ORIGINAL_CAPTION` — включить/выключить отправку оригинального описания;
-- `PREFER_VIDEO_NOTE` — предпочитать отправку как video note в обычном чате;
-- `INTERFACE_LANGUAGE` — переключить язык интерфейса бота.
+Слои:
 
-Приоритет локали: `user override > telegram language_code > env default`.
+- `app/presentation/telegram` - handlers, delivery, i18n и локали.
+- `app/application` - use-cases, orchestration и сервис пользовательских настроек.
+- `app/domain` - сущности, политики и порты.
+- `app/infrastructure` - очередь, адаптеры источников/скачивания, SQLite репозиторий.
+
+## Поток обработки (чат и inline)
+
+```mermaid
+flowchart TD
+    A[User sends URL] --> B[handlers.py]
+    B --> C{Mode}
+    C -->|Chat| D[DownloadQueue.enqueue]
+    C -->|Inline| E[Inline timeout window]
+    D --> F[download_service.py]
+    E --> F
+    F --> G{Result type}
+    G -->|Video| H[send video / video note]
+    G -->|Gallery| I[send media group]
+    H --> J[delivery.py]
+    I --> J
+```
+
+## Приоритет пользовательских настроек
+
+```mermaid
+flowchart TD
+    A[Global env defaults] --> D[Effective preferences]
+    B[SQLite user overrides] --> D
+    C[Telegram language_code] --> E[Locale resolve]
+    B --> E
+    A --> E
+    E --> D
+```
+
+Правило локали: `user override > telegram language_code > DEFAULT_LOCALE`.
 
 ## Документация
 
@@ -89,32 +150,19 @@ docker compose up -d --build
 
 ```text
 app/
-  presentation/telegram/   # Telegram handlers + delivery
-  application/             # use-cases, errors, context
+  presentation/telegram/   # handlers, delivery, i18n/locales
+  application/             # use-cases и orchestration
   domain/                  # entities, policies, ports
-  infrastructure/          # queue, sources, downloader adapters
+  infrastructure/          # queue, sources, downloader adapters, sqlite
 tests/
 docs/
 ```
-
-## Тесты
-
-```bash
-uv run pytest
-```
-
-## Open Source readiness checklist
-
-- [x] Документация по архитектуре, конфигу и разработке
-- [x] CONTRIBUTING и SECURITY policy
-- [x] Явная структура слоёв
-- [x] Тесты на ключевые сценарии
-- [ ] Лицензия (`LICENSE`) — выбрать и добавить
 
 ## Ограничения
 
 - Telegram Bot API ограничивает размеры загружаемых файлов.
 - Некоторые источники могут требовать cookies/авторизацию.
+- Для стабильного inline в группах лучше использовать отдельный cache chat.
 
 ## Дисклеймер
 
