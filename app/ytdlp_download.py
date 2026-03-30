@@ -177,6 +177,30 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
                     uploader = v.strip()
 
     if not image_urls:
+        # В некоторых ответах TikTok URL картинок есть только как escaped-строки.
+        escaped_candidates = re.findall(
+            r'https:\\/\\/[^"\\]+(?:jpe?g|png|webp)(?:\\u002F[^"\\]*)?',
+            html,
+            re.IGNORECASE,
+        )
+        for c in escaped_candidates:
+            u = c.replace("\\/", "/").replace("\\u002F", "/")
+            if u.startswith("https://") and u not in seen:
+                seen.add(u)
+                image_urls.append(u)
+
+    if not image_urls:
+        direct_candidates = re.findall(
+            r"https://[^\"' <>()]+(?:jpe?g|png|webp)(?:\?[^\"' <>()]*)?",
+            html,
+            re.IGNORECASE,
+        )
+        for u in direct_candidates:
+            if u not in seen:
+                seen.add(u)
+                image_urls.append(u)
+
+    if not image_urls:
         # Минимальный fallback: берём og:image, если JSON-структуры не распарсились.
         m = re.search(
             r'<meta[^>]+property=(?:"|\')og:image(?:"|\')[^>]+content=(?:"|\')([^"\']+)(?:"|\')',
@@ -189,6 +213,24 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
                 image_urls.append(og_image)
 
     return image_urls, desc, uploader
+
+
+def _extract_tiktok_oembed(url: str, headers: dict[str, str]) -> tuple[str | None, str | None]:
+    """Пробует достать thumbnail/title через публичный oEmbed."""
+    try:
+        oembed_url = "https://www.tiktok.com/oembed?url=" + urlencode({"": url})[1:]
+        req = urllib.request.Request(oembed_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        if not isinstance(data, dict):
+            return None, None
+        thumb = data.get("thumbnail_url")
+        title = data.get("title")
+        thumb_s = thumb.strip() if isinstance(thumb, str) else None
+        title_s = title.strip() if isinstance(title, str) else None
+        return thumb_s, title_s
+    except Exception:
+        return None, None
 
 
 def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], VideoMeta]:
@@ -210,8 +252,16 @@ def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vi
 
     urls, desc, uploader = _extract_tiktok_photo_media(html)
     if not urls:
+        thumb, title = _extract_tiktok_oembed(url, headers)
+        if thumb:
+            urls = [thumb]
+        if not desc and title:
+            desc = title
+    if not urls:
         logger.warning("TikTok photo fallback: не найдено ссылок на изображения")
         return [], VideoMeta.fallback()
+
+    logger.info("TikTok photo fallback: найдено изображений: %s", len(urls))
 
     # Синтетический info для построения читаемых title/description/caption.
     meta = build_video_meta(
