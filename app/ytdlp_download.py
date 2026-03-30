@@ -94,6 +94,25 @@ def _normalize_input_url(url: str) -> str:
         return url
     if not p.scheme or not p.netloc:
         return url
+    host = (p.netloc or "").lower()
+    if host in {"vt.tiktok.com", "vm.tiktok.com"}:
+        try:
+            req = urllib.request.Request(
+                url.strip(),
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/122.0.0.0 Safari/537.36"
+                    )
+                },
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                redirected = resp.geturl()
+            if redirected:
+                p = urlparse(redirected.strip())
+        except Exception:
+            logger.debug("не удалось развернуть short TikTok URL: %s", url)
     keep_q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in {"_r", "_t"}]
     return urlunparse((p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(keep_q), ""))
 
