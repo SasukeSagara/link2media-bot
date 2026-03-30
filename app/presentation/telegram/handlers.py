@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import shutil
+import subprocess
+from pathlib import Path
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.error import TelegramError
@@ -34,6 +40,7 @@ from app.infrastructure.sources.registry import resolve_url_from_text
 _SETTINGS_CAPTION = "settings:toggle:caption"
 _SETTINGS_VIDEO_NOTE = "settings:toggle:video_note"
 _SETTINGS_RESET = "settings:reset"
+logger = logging.getLogger(__name__)
 
 
 def _prefs_service(context: ContextTypes.DEFAULT_TYPE) -> UserPreferencesService:
@@ -69,6 +76,40 @@ def _render_settings_text(
         "Примечание: video note применяется только для обычных сообщений. "
         "В inline используется fallback на обычное видео."
     )
+
+
+def _build_video_note_path(path: Path) -> Path:
+    return path.with_name(f"{path.stem}.videonote.mp4")
+
+
+def _prepare_video_note_sync(source_path: Path) -> Path | None:
+    if shutil.which("ffmpeg") is None:
+        return None
+    out_path = _build_video_note_path(source_path)
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(source_path),
+        "-vf",
+        "crop='min(iw,ih)':'min(iw,ih)':'(iw-min(iw,ih))/2':'(ih-min(iw,ih))/2',scale=240:240",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-movflags",
+        "+faststart",
+        str(out_path),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if proc.returncode != 0 or not out_path.exists():
+        return None
+    return out_path
+
+
+async def _prepare_video_note(source_path: Path) -> Path | None:
+    return await asyncio.to_thread(_prepare_video_note_sync, source_path)
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -212,17 +253,32 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     try:
         service.validate_video_size(path)
+        sent_as_video_note = False
         if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            video_note_path = await _prepare_video_note(path)
             try:
-                with path.open("rb") as f:
+                send_path = video_note_path or path
+                with send_path.open("rb") as f:
                     await msg.reply_video_note(video_note=f)
+                sent_as_video_note = True
             except TelegramError:
+                logger.info("video_note fallback: Telegram rejected format for %s", path.name)
+                await msg.reply_text(
+                    "Не удалось отправить как video note (обычно нужен квадратный mp4), "
+                    "отправляю обычным видео."
+                )
                 with path.open("rb") as f:
                     await msg.reply_video(
                         video=f,
                         supports_streaming=True,
                         caption=prepared.caption,
                     )
+            finally:
+                if video_note_path and video_note_path != path:
+                    try:
+                        video_note_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
         else:
             with path.open("rb") as f:
                 await msg.reply_video(
@@ -230,6 +286,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     supports_streaming=True,
                     caption=prepared.caption,
                 )
+        if sent_as_video_note and prepared.caption:
+            await msg.reply_text(prepared.caption)
     except FileTooLargeError:
         await msg.reply_text("Файл больше 50 МБ — Telegram не примет такое видео от бота.")
     finally:
