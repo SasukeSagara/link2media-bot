@@ -51,9 +51,22 @@ def _is_generic_tiktok_title(title: str) -> bool:
     return bool(_GENERIC_TIKTOK_TITLE.match(t))
 
 
+def _normalize_caption_text(raw: Any) -> str:
+    """Сохраняет форматирование описания для Telegram caption."""
+    if raw is None:
+        return ""
+    text = str(raw)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # Некоторые источники отдают переносы как литералы '\n'.
+    if "\n" not in text and "\\n" in text:
+        text = text.replace("\\r\\n", "\n").replace("\\n", "\n")
+    return text
+
+
 def build_video_meta(info: dict[str, Any]) -> VideoMeta:
     uploader = (info.get("uploader") or info.get("creator") or "").strip()
-    desc = (info.get("description") or "").strip()
+    desc_raw = _normalize_caption_text(info.get("description"))
+    desc = desc_raw.strip()
     title_raw = (info.get("title") or "").strip()
     duration = info.get("duration")
     track = (info.get("track") or "").strip()
@@ -99,8 +112,8 @@ def build_video_meta(info: dict[str, Any]) -> VideoMeta:
         description = description[:509] + "..."
 
     caption: str | None = None
-    if desc:
-        caption = desc[:1024]
+    if desc_raw.strip():
+        caption = desc_raw[:1024]
     elif uploader and title_raw and not _is_generic_tiktok_title(title_raw):
         caption = f"{uploader}\n{title_raw}"[:1024]
     elif uploader:
