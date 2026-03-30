@@ -107,7 +107,7 @@ def _is_tiktok_photo_url(url: str) -> bool:
 
 def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
     m = re.search(
-        rf'<script[^>]+id="{re.escape(script_id)}"[^>]*>(.*?)</script>',
+        rf"<script[^>]*\bid=(?:\"|'){re.escape(script_id)}(?:\"|')[^>]*>(.*?)</script>",
         html,
         re.IGNORECASE | re.DOTALL,
     )
@@ -136,7 +136,7 @@ def _iter_dicts(node: Any) -> Any:
 def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str | None]:
     """Возвращает (urls картинок, описание, uploader) из TikTok photo-страницы."""
     blobs: list[dict[str, Any]] = []
-    for sid in ("__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"):
+    for sid in ("__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE", "__NEXT_DATA__"):
         b = _extract_json_blob(html, sid)
         if b:
             blobs.append(b)
@@ -176,6 +176,18 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
                 if isinstance(v, str) and v.strip():
                     uploader = v.strip()
 
+    if not image_urls:
+        # Минимальный fallback: берём og:image, если JSON-структуры не распарсились.
+        m = re.search(
+            r'<meta[^>]+property=(?:"|\')og:image(?:"|\')[^>]+content=(?:"|\')([^"\']+)(?:"|\')',
+            html,
+            re.IGNORECASE,
+        )
+        if m:
+            og_image = m.group(1).strip()
+            if og_image.startswith("http"):
+                image_urls.append(og_image)
+
     return image_urls, desc, uploader
 
 
@@ -198,6 +210,7 @@ def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vi
 
     urls, desc, uploader = _extract_tiktok_photo_media(html)
     if not urls:
+        logger.warning("TikTok photo fallback: не найдено ссылок на изображения")
         return [], VideoMeta.fallback()
 
     # Синтетический info для построения читаемых title/description/caption.
