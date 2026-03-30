@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import yt_dlp
 
@@ -45,6 +48,11 @@ YDL_DOWNLOAD_INLINE: dict[str, Any] = {
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
+_TT_PHOTO_RE = re.compile(
+    r"^https?://(?:www\.|m\.)?tiktok\.com/@[^/]+/photo/\d+/?",
+    re.IGNORECASE,
+)
+
 
 def _formats_have_video(formats: list[dict[str, Any]]) -> bool:
     for f in formats:
@@ -79,6 +87,141 @@ def _http_download_file(url: str, dest: Path, headers: dict[str, str]) -> None:
     req = urllib.request.Request(url, headers=h)
     with urllib.request.urlopen(req, timeout=60) as resp:
         dest.write_bytes(resp.read())
+
+
+def _normalize_input_url(url: str) -> str:
+    """Удаляет трекинг-параметры, мешающие извлечению."""
+    try:
+        p = urlparse(url.strip())
+    except Exception:
+        return url
+    if not p.scheme or not p.netloc:
+        return url
+    keep_q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in {"_r", "_t"}]
+    return urlunparse((p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(keep_q), ""))
+
+
+def _is_tiktok_photo_url(url: str) -> bool:
+    return bool(_TT_PHOTO_RE.match(url.strip()))
+
+
+def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
+    m = re.search(
+        rf'<script[^>]+id="{re.escape(script_id)}"[^>]*>(.*?)</script>',
+        html,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not m:
+        return None
+    raw = m.group(1).strip()
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def _iter_dicts(node: Any) -> Any:
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from _iter_dicts(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _iter_dicts(v)
+
+
+def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str | None]:
+    """Возвращает (urls картинок, описание, uploader) из TikTok photo-страницы."""
+    blobs: list[dict[str, Any]] = []
+    for sid in ("__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"):
+        b = _extract_json_blob(html, sid)
+        if b:
+            blobs.append(b)
+
+    image_urls: list[str] = []
+    desc: str | None = None
+    uploader: str | None = None
+    seen: set[str] = set()
+
+    for blob in blobs:
+        for d in _iter_dicts(blob):
+            img_post = d.get("imagePost")
+            if isinstance(img_post, dict):
+                imgs = img_post.get("images") or []
+                if isinstance(imgs, list):
+                    for img in imgs:
+                        if not isinstance(img, dict):
+                            continue
+                        url_obj = img.get("imageURL") or {}
+                        if not isinstance(url_obj, dict):
+                            continue
+                        candidates = url_obj.get("urlList") or []
+                        if not isinstance(candidates, list):
+                            continue
+                        for u in candidates:
+                            if isinstance(u, str) and u.startswith("http") and u not in seen:
+                                seen.add(u)
+                                image_urls.append(u)
+                                break
+
+            if not desc:
+                v = d.get("desc") or d.get("description")
+                if isinstance(v, str) and v.strip():
+                    desc = v.strip()
+            if not uploader:
+                v = d.get("uniqueId") or d.get("author")
+                if isinstance(v, str) and v.strip():
+                    uploader = v.strip()
+
+    return image_urls, desc, uploader
+
+
+def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], VideoMeta]:
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/122.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "ru,en;q=0.9",
+    }
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+    except (urllib.error.URLError, OSError, TimeoutError):
+        logger.exception("не удалось загрузить TikTok photo-страницу")
+        return [], VideoMeta.fallback()
+
+    urls, desc, uploader = _extract_tiktok_photo_media(html)
+    if not urls:
+        return [], VideoMeta.fallback()
+
+    # Синтетический info для построения читаемых title/description/caption.
+    meta = build_video_meta(
+        {
+            "title": (desc or "").strip(),
+            "description": (desc or "").strip(),
+            "uploader": (uploader or "").strip(),
+        }
+    )
+
+    paths: list[Path] = []
+    post_id = "photo"
+    m = re.search(r"/photo/(\d+)", url)
+    if m:
+        post_id = m.group(1)
+    for i, img_url in enumerate(urls):
+        dest = out_dir / f"tt_photo_{post_id}_{i}.jpg"
+        try:
+            _http_download_file(img_url, dest, headers)
+            paths.append(dest)
+        except (urllib.error.URLError, OSError, TimeoutError):
+            logger.exception("скачивание TikTok photo кадра %s не удалось", i)
+    return paths, meta
 
 
 def _download_image_formats(
@@ -204,11 +347,17 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
     out_dir = Path(tempfile.gettempdir())
     out_dir.mkdir(parents=True, exist_ok=True)
     meta_fb = VideoMeta.fallback()
+    normalized_url = _normalize_input_url(url)
 
     try:
         with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
-            info = ydl.extract_info(url, download=False)
+            info = ydl.extract_info(normalized_url, download=False)
     except Exception:
+        if _is_tiktok_photo_url(normalized_url):
+            paths, meta = _download_tiktok_photo_page(normalized_url, out_dir)
+            paths = [p for p in paths if p.exists()]
+            if paths:
+                return DownloadResult.gallery(paths, meta)
         logger.exception("yt-dlp: extract_info не удался")
         return DownloadResult.video(None, meta_fb)
 
@@ -221,7 +370,7 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
     if info.get("_type") == "playlist" and info.get("entries"):
         entries = [e for e in (info.get("entries") or []) if e]
         if len(entries) >= 1:
-            paths = _download_playlist_files(url, out_dir, inline=inline)
+            paths = _download_playlist_files(normalized_url, out_dir, inline=inline)
             paths = [p for p in paths if p.exists()]
             if paths:
                 return DownloadResult.gallery(paths, meta)
@@ -235,5 +384,5 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
             return DownloadResult.gallery(img_paths, meta)
 
     # Обычное видео
-    path, meta_v = _download_single_video_file(url, out_dir, inline=inline)
+    path, meta_v = _download_single_video_file(normalized_url, out_dir, inline=inline)
     return DownloadResult.video(path, meta_v)
