@@ -24,6 +24,7 @@ Telegram-бот для скачивания медиа по ссылке: **ви
 |------------|-------------|----------|
 | `BOT_TOKEN` | да | Токен Telegram-бота |
 | `LOG_LEVEL` | нет | Уровень логов, по умолчанию `INFO` |
+| `INSTALL_FFMPEG` | нет (Docker build) | Ставить `ffmpeg` в Docker-образ при сборке (`true`/`false`), по умолчанию `true` |
 | `TELEGRAM_CACHE_CHAT_ID` | нет | ID канала/супергруппы (бот — админ): стабильный inline без `/start` у каждого пользователя |
 | `INLINE_TIMEOUT_SEC` | нет | Таймаут на скачивание для inline (сек), по умолчанию `9` (~лимит ответа Telegram ~10 с) |
 | `DOWNLOAD_WORKERS` | нет | Число параллельных воркеров очереди, по умолчанию `2` |
@@ -51,6 +52,14 @@ uv run python main.py
 # .env с BOT_TOKEN=...
 docker compose up -d --build
 ```
+
+Если нужен минимальный образ без `ffmpeg`, установите в `.env`:
+
+```bash
+INSTALL_FFMPEG=false
+```
+
+По умолчанию `INSTALL_FFMPEG=true`, и тогда при сборке `docker compose` добавит `ffmpeg` в контейнер.
 
 ## Ограничения Telegram
 

@@ -1,6 +1,9 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_FFMPEG: ${INSTALL_FFMPEG:-true}
     restart: unless-stopped
     # Переменные подставляются из .env рядом с compose (docker compose подхватывает сам)
     environment:

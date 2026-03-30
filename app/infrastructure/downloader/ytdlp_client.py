@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -40,6 +41,25 @@ YDL_DOWNLOAD_INLINE: dict[str, Any] = {
     "merge_output_format": "mp4",
 }
 
+YDL_DOWNLOAD_NO_FFMPEG: dict[str, Any] = {
+    **YDL_OPTS_BASE,
+    "format": "best[ext=mp4]/best",
+}
+
+YDL_DOWNLOAD_INLINE_NO_FFMPEG: dict[str, Any] = {
+    **YDL_OPTS_BASE,
+    "format": (
+        "best[height<=720][ext=mp4]/"
+        "best[height<=720]/"
+        "best[ext=mp4]/"
+        "best"
+    ),
+}
+
+
+def has_ffmpeg() -> bool:
+    return shutil.which("ffmpeg") is not None
+
 
 def extract_info(url: str) -> dict[str, Any] | None:
     with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
@@ -47,20 +67,26 @@ def extract_info(url: str) -> dict[str, Any] | None:
 
 
 def download_playlist_files(url: str, out_dir: Path, *, inline: bool) -> list[Path]:
+    ffmpeg_installed = has_ffmpeg()
     fmt = (
         "best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best"
         if inline
-        else "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+        else (
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+            if ffmpeg_installed
+            else "best[ext=mp4]/best"
+        )
     )
     finished: list[str] = []
     opts: dict[str, Any] = {
         **YDL_OPTS_BASE,
         "format": fmt,
-        "merge_output_format": "mp4",
         "outtmpl": str(out_dir / "pl_%(playlist_index)s_%(id)s.%(ext)s"),
         "progress_hooks": [_finished_hook(finished)],
         "noplaylist": False,
     }
+    if ffmpeg_installed:
+        opts["merge_output_format"] = "mp4"
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             full = ydl.extract_info(url, download=True)
@@ -85,7 +111,11 @@ def download_single_video_file(
     inline: bool,
 ) -> tuple[Path | None, VideoMeta]:
     out_tmpl = str(out_dir / "dl_%(id)s.%(ext)s")
-    base = YDL_DOWNLOAD_INLINE if inline else YDL_DOWNLOAD
+    ffmpeg_installed = has_ffmpeg()
+    if inline:
+        base = YDL_DOWNLOAD_INLINE if ffmpeg_installed else YDL_DOWNLOAD_INLINE_NO_FFMPEG
+    else:
+        base = YDL_DOWNLOAD if ffmpeg_installed else YDL_DOWNLOAD_NO_FFMPEG
     opts = {**base, "outtmpl": out_tmpl}
     meta = VideoMeta.fallback()
     finished: list[str] = []
