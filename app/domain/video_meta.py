@@ -67,6 +67,25 @@ def _normalize_caption_text(raw: Any) -> str:
 
 _CAPTION_MAX_RAW = 16000
 
+# TikTok (и др.) часто отдают длинное описание одной строкой; в клиенте пункты визуально с новой строки.
+_NUMERIC_LIST_AFTER_PUNCT = re.compile(
+    r"(\.\.\.|[\.\!\?\u2026\u2024])\s+"
+    r"((?:[1-9]|1[0-9])\s+[А-ЯЁA-Z\u0410-\u042fA-Z])"
+)
+_NUMERIC_LIST_AFTER_PUNCT_EMOJI = re.compile(
+    r"(\.\.\.|[\.\!\?\u2026\u2024])\s+"
+    r"([\u0031-\u0039]\uFE0F?\u20E3)"
+)
+
+
+def _restore_newlines_for_numbered_lists(t: str) -> str:
+    """Вставляет \\n перед следующим пунктом списка «… . ! ? …» + пробел + «N заглавная…» или emoji-номер."""
+    if len(t) < 80:
+        return t
+    t = _NUMERIC_LIST_AFTER_PUNCT.sub(r"\1\n\2", t)
+    t = _NUMERIC_LIST_AFTER_PUNCT_EMOJI.sub(r"\1\n\2", t)
+    return t
+
 
 def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str:
     """Нормализует текст подписи; лимит — защита от аномально длинных ответов API (не лимит Telegram)."""
@@ -74,6 +93,7 @@ def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str
     if not t:
         return ""
     t = re.sub(r"(?<!\n)\s+(?=(?:#\w+[\s]*){2,}$)", "\n", t)
+    t = _restore_newlines_for_numbered_lists(t)
     if len(t) <= max_len:
         return t
     cut = t[: max_len - 1].rstrip()
@@ -126,9 +146,9 @@ def build_video_meta(info: dict[str, Any]) -> VideoMeta:
 
     caption: str | None = None
     if desc_raw.strip():
-        caption = _finalize_caption_text(desc_raw, max_len=1024)
+        caption = _finalize_caption_text(desc_raw)
     elif uploader and title_raw and not _is_generic_tiktok_title(title_raw):
-        caption = _finalize_caption_text(f"{uploader}\n{title_raw}", max_len=1024)
+        caption = _finalize_caption_text(f"{uploader}\n{title_raw}")
     elif uploader:
-        caption = _finalize_caption_text(uploader, max_len=1024)
+        caption = _finalize_caption_text(uploader)
     return VideoMeta(title=title or "Видео", description=description, caption=caption)

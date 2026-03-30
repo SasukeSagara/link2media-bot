@@ -9,9 +9,12 @@ from pathlib import Path
 from app.config import get_settings
 from app.domain.download_result import DownloadResult
 from app.domain.policies import formats_have_video
-from app.domain.video_meta import VideoMeta, build_video_meta
+from app.domain.video_meta import VideoMeta
 from app.infrastructure.downloader.tiktok_fallback import (
+    build_video_meta_with_tiktok_page_html,
     download_tiktok_photo_page,
+    fetch_tiktok_page_html,
+    is_tiktok_page_url,
     is_tiktok_photo_url,
     normalize_input_url,
     tiktok_photo_url_to_video_url,
@@ -56,7 +59,11 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
 
     if not info:
         return DownloadResult.video(None, meta_fb)
-    meta = build_video_meta(info)
+
+    page_html: str | None = None
+    if is_tiktok_page_url(ytdlp_url):
+        page_html = fetch_tiktok_page_html(ytdlp_url)
+    meta = build_video_meta_with_tiktok_page_html(info, page_html)
 
     if info.get("_type") == "playlist" and info.get("entries"):
         entries = [e for e in (info.get("entries") or []) if e]
@@ -73,5 +80,5 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         if img_paths:
             return DownloadResult.gallery(img_paths, meta)
 
-    path, meta_v = download_single_video_file(ytdlp_url, out_dir, inline=inline)
-    return DownloadResult.video(path, meta_v)
+    path, _ = download_single_video_file(ytdlp_url, out_dir, inline=inline)
+    return DownloadResult.video(path, meta)

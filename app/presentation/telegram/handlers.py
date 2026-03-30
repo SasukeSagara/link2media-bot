@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyParameters, Update
 from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
@@ -172,9 +172,43 @@ async def _prepare_video_note(source_path: Path) -> Path | None:
     return await asyncio.to_thread(_prepare_video_note_sync, source_path)
 
 
-async def _send_caption_continuation(msg, payload: CaptionPayload) -> None:
+def _overflow_caption_separate_from_user_message(payload: CaptionPayload) -> bool:
+    """Длинный текст уходит отдельными сообщениями — медиа без reply на сообщение со ссылкой."""
+    return payload.text is None and bool(payload.continuation)
+
+
+async def _send_caption_reply_to(sent: Message, payload: CaptionPayload) -> None:
+    """Продолжение подписи — ответом на сообщение с медиа (не на сообщение пользователя)."""
+    if not payload.continuation:
+        return
+    logger.info(
+        "caption overflow: %d reply chunk(s) → message_id=%s chat=%s",
+        len(payload.continuation),
+        sent.message_id,
+        sent.chat_id,
+    )
+    # В личке PTB по умолчанию не ставит reply_to (см. Message._do_quote + Chat.PRIVATE).
+    reply_parameters = ReplyParameters(sent.message_id)
     for text, entities in payload.continuation:
-        await msg.reply_text(text, entities=entities)
+        try:
+            await sent.reply_text(
+                text,
+                entities=entities,
+                reply_parameters=reply_parameters,
+            )
+        except TelegramError:
+            logger.exception(
+                "не удалось отправить chunk подписи (reply к message_id=%s)",
+                sent.message_id,
+            )
+
+
+async def _delete_user_link_message(msg: Message) -> None:
+    """Убирает сообщение со ссылкой — в чате остаются только контент и подпись от бота."""
+    try:
+        await msg.delete()
+    except TelegramError:
+        logger.debug("не удалось удалить сообщение пользователя со ссылкой")
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -329,14 +363,17 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     t(locale, "gallery_too_heavy")
                 )
                 return
-            await send_gallery_to_message(
+            sent = await send_gallery_to_message(
                 msg,
                 list(prepared.gallery_paths),
                 caption=caption_payload.text,
                 caption_entities=caption_payload.entities,
                 locale=locale,
+                standalone=_overflow_caption_separate_from_user_message(caption_payload),
             )
-            await _send_caption_continuation(msg, caption_payload)
+            if sent is not None:
+                await _send_caption_reply_to(sent, caption_payload)
+                await _delete_user_link_message(msg)
         finally:
             service.cleanup_result(result)
         return
@@ -349,31 +386,59 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         service.validate_video_size(path)
         sent_as_video_note = False
         if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            vn_payload = build_caption_payload(
+                base_caption=prepared.caption,
+                include_original_link=prefs.send_original_caption and s.send_original_link,
+                original_url=url,
+                link_text=t(locale, "original_link_text"),
+                media_max_utf16=4096,
+            )
+            standalone_vn = _overflow_caption_separate_from_user_message(vn_payload)
             video_note_path = await _prepare_video_note(path)
             try:
                 send_path = video_note_path or path
                 with send_path.open("rb") as f:
-                    await msg.reply_video_note(video_note=f)
+                    if standalone_vn:
+                        sent_note = await msg.get_bot().send_video_note(
+                            chat_id=msg.chat_id,
+                            message_thread_id=msg.message_thread_id,
+                            video_note=f,
+                        )
+                    else:
+                        sent_note = await msg.reply_video_note(video_note=f)
                 sent_as_video_note = True
             except TelegramError:
                 logger.info("video_note fallback: Telegram rejected format for %s", path.name)
-                await msg.reply_text(
-                    t(locale, "video_note_fallback")
+                await msg.get_bot().send_message(
+                    chat_id=msg.chat_id,
+                    message_thread_id=msg.message_thread_id,
+                    text=t(locale, "video_note_fallback"),
                 )
-                caption_payload = build_caption_payload(
+                fb_payload = build_caption_payload(
                     base_caption=prepared.caption,
                     include_original_link=prefs.send_original_caption and s.send_original_link,
                     original_url=url,
                     link_text=t(locale, "original_link_text"),
                 )
+                standalone_fb = _overflow_caption_separate_from_user_message(fb_payload)
                 with path.open("rb") as f:
-                    await msg.reply_video(
-                        video=f,
-                        supports_streaming=True,
-                        caption=caption_payload.text,
-                        caption_entities=caption_payload.entities,
-                    )
-                await _send_caption_continuation(msg, caption_payload)
+                    if standalone_fb:
+                        sent_fb = await msg.get_bot().send_video(
+                            chat_id=msg.chat_id,
+                            message_thread_id=msg.message_thread_id,
+                            video=f,
+                            supports_streaming=True,
+                            caption=None,
+                        )
+                    else:
+                        sent_fb = await msg.reply_video(
+                            video=f,
+                            supports_streaming=True,
+                            caption=fb_payload.text,
+                            caption_entities=fb_payload.entities,
+                        )
+                await _send_caption_reply_to(sent_fb, fb_payload)
+                await _delete_user_link_message(msg)
             finally:
                 if video_note_path and video_note_path != path:
                     try:
@@ -381,19 +446,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     except OSError:
                         pass
             if sent_as_video_note:
-                caption_payload = build_caption_payload(
-                    base_caption=prepared.caption,
-                    include_original_link=prefs.send_original_caption and s.send_original_link,
-                    original_url=url,
-                    link_text=t(locale, "original_link_text"),
-                    media_max_utf16=4096,
-                )
-                if caption_payload.text:
-                    await msg.reply_text(
-                        caption_payload.text,
-                        entities=caption_payload.entities,
+                if vn_payload.text:
+                    await sent_note.reply_text(
+                        vn_payload.text,
+                        entities=vn_payload.entities,
+                        reply_parameters=ReplyParameters(sent_note.message_id),
                     )
-                await _send_caption_continuation(msg, caption_payload)
+                await _send_caption_reply_to(sent_note, vn_payload)
+                await _delete_user_link_message(msg)
         else:
             caption_payload = build_caption_payload(
                 base_caption=prepared.caption,
@@ -401,14 +461,25 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 original_url=url,
                 link_text=t(locale, "original_link_text"),
             )
+            standalone = _overflow_caption_separate_from_user_message(caption_payload)
             with path.open("rb") as f:
-                await msg.reply_video(
-                    video=f,
-                    supports_streaming=True,
-                    caption=caption_payload.text,
-                    caption_entities=caption_payload.entities,
-                )
-            await _send_caption_continuation(msg, caption_payload)
+                if standalone:
+                    sent_v = await msg.get_bot().send_video(
+                        chat_id=msg.chat_id,
+                        message_thread_id=msg.message_thread_id,
+                        video=f,
+                        supports_streaming=True,
+                        caption=None,
+                    )
+                else:
+                    sent_v = await msg.reply_video(
+                        video=f,
+                        supports_streaming=True,
+                        caption=caption_payload.text,
+                        caption_entities=caption_payload.entities,
+                    )
+            await _send_caption_reply_to(sent_v, caption_payload)
+            await _delete_user_link_message(msg)
     except FileTooLargeError:
         await msg.reply_text(t(locale, "file_too_large"))
     finally:

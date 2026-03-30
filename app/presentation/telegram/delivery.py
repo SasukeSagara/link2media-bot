@@ -13,6 +13,7 @@ from telegram import (
     InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
+    Message,
     MessageEntity,
 )
 from telegram.error import Forbidden, TelegramError
@@ -35,13 +36,19 @@ async def send_gallery_to_message(
     caption: str | None,
     caption_entities: tuple[MessageEntity, ...] = (),
     locale: str,
-) -> None:
+    standalone: bool = False,
+) -> Message | None:
+    """Отправляет альбом/одно фото; возвращает первое сообщение с контентом (для reply с полным текстом).
+
+    Если standalone=True — без reply на сообщение пользователя (чтобы цепочка была «медиа → текст», а не «ссылка → медиа → текст»).
+    """
     if not paths:
         await msg.reply_text(t(locale, "delivery_gallery_prepare_failed"))
-        return
+        return None
 
     caption_used = False
     caption_entities_used = False
+    first_sent: Message | None = None
 
     def _take_caption() -> str | None:
         nonlocal caption_used
@@ -57,27 +64,54 @@ async def send_gallery_to_message(
         caption_entities_used = True
         return caption_entities
 
+    bot = msg.get_bot()
+    chat_id = msg.chat_id
+    message_thread_id = msg.message_thread_id
+
     album_max = get_settings().telegram_album_max
     for i in range(0, len(paths), album_max):
         chunk = paths[i : i + album_max]
         if len(chunk) == 1:
             p = chunk[0]
             cap = _take_caption()
-            if _is_video_file(p):
+            cap_ent = _take_caption_entities()
+            if standalone:
+                if _is_video_file(p):
+                    with p.open("rb") as f:
+                        m = await bot.send_video(
+                            chat_id=chat_id,
+                            message_thread_id=message_thread_id,
+                            video=f,
+                            caption=cap,
+                            caption_entities=cap_ent or None,
+                            supports_streaming=True,
+                        )
+                else:
+                    with p.open("rb") as f:
+                        m = await bot.send_photo(
+                            chat_id=chat_id,
+                            message_thread_id=message_thread_id,
+                            photo=f,
+                            caption=cap,
+                            caption_entities=cap_ent or None,
+                        )
+            elif _is_video_file(p):
                 with p.open("rb") as f:
-                    await msg.reply_video(
+                    m = await msg.reply_video(
                         video=f,
                         caption=cap,
-                        caption_entities=_take_caption_entities(),
+                        caption_entities=cap_ent,
                         supports_streaming=True,
                     )
             else:
                 with p.open("rb") as f:
-                    await msg.reply_photo(
+                    m = await msg.reply_photo(
                         photo=f,
                         caption=cap,
-                        caption_entities=_take_caption_entities(),
+                        caption_entities=cap_ent,
                     )
+            if first_sent is None:
+                first_sent = m
             continue
 
         media: list[Any] = []
@@ -104,13 +138,23 @@ async def send_gallery_to_message(
                             caption_entities=cap_entities_j,
                         )
                     )
-            await msg.reply_media_group(media=media)
+            if standalone:
+                messages = await bot.send_media_group(
+                    chat_id=chat_id,
+                    media=media,
+                    message_thread_id=message_thread_id,
+                )
+            else:
+                messages = await msg.reply_media_group(media=media)
+            if first_sent is None and messages:
+                first_sent = messages[0]
         finally:
             for fh in files_to_close:
                 try:
                     fh.close()
                 except OSError:
                     pass
+    return first_sent
 
 
 async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
@@ -128,13 +172,41 @@ async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
     )
 
 
+def _ru_files_word(n: int) -> str:
+    """Склонение «файл» для числа n (рус.)."""
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return "файл"
+    if 2 <= n % 10 <= 4 and (n % 100 < 10 or n % 100 >= 20):
+        return "файла"
+    return "файлов"
+
+
+def _inline_gallery_hint_title(locale: str, count: int) -> str:
+    """Заголовок подсказки: один кадр — не «альбом»; несколько — с корректным склонением."""
+    from app.presentation.telegram.i18n import normalize_locale_code
+
+    loc = normalize_locale_code(locale) or "en"
+    if count == 1:
+        return t(locale, "inline_gallery_title_one")
+    if loc == "ru":
+        return f"Альбом ({count} {_ru_files_word(count)})"
+    return t(locale, "inline_gallery_title_many", count=count)
+
+
+def _inline_gallery_hint_description(locale: str, count: int) -> str:
+    if count == 1:
+        return t(locale, "inline_gallery_desc_one")
+    return t(locale, "inline_gallery_desc_many")
+
+
 async def answer_inline_gallery_hint(query, url: str, count: int, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title=t(locale, "inline_gallery_title", count=count),
-                description=t(locale, "inline_gallery_desc"),
+                title=_inline_gallery_hint_title(locale, count),
+                description=_inline_gallery_hint_description(locale, count),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],

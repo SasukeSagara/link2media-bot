@@ -1,6 +1,25 @@
 from app.domain.video_meta import build_video_meta
 
 
+def test_build_video_meta_restores_newlines_for_numbered_tiktok_style_caption() -> None:
+    """API TikTok часто отдаёт абзац без \\n; пункты «1 … 2 …» сливаются в одну строку."""
+    long_line = (
+        "1 Первый абзац с точкой в конце. "
+        "2 Второй пункт начинается с цифры и заглавной буквы. "
+        "3 Третий тоже так."
+    )
+    meta = build_video_meta(
+        {
+            "title": "x",
+            "description": long_line,
+            "uploader": "u",
+        }
+    )
+    assert meta.caption is not None
+    assert "\n" in meta.caption
+    assert "2 Второй" in meta.caption or "\n2 " in meta.caption
+
+
 def test_build_video_meta_prefers_description_first_line_for_title() -> None:
     meta = build_video_meta(
         {

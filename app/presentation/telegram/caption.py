@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
+from typing import Any
 
 from telegram import MessageEntity
 
@@ -15,6 +17,42 @@ _URL_RE = re.compile(r"https?://[^\s<>\[\](){}\"']+")
 _HASHTAG_RE = re.compile(r"(?<![\w#])#([^\s#]+)")
 _MENTION_RE = re.compile(r"(?<![\w@])@([a-zA-Z0-9_]{1,32})\b")
 
+# После закрытия блочного тега — перевод строки (как между абзацами в веб-разметке).
+_HTML_BLOCK_CLOSE_NEWLINE = frozenset({
+    "div",
+    "section",
+    "article",
+    "blockquote",
+    "main",
+    "aside",
+    "header",
+    "footer",
+    "nav",
+    "figure",
+    "figcaption",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "caption",
+    "tr",
+    "th",
+    "td",
+    "pre",
+})
+
 
 def _utf16_len(s: str) -> int:
     return len(s.encode("utf-16-le")) // 2
@@ -22,6 +60,36 @@ def _utf16_len(s: str) -> int:
 
 def _utf16_offset(text: str, char_index: int) -> int:
     return _utf16_len(text[:char_index])
+
+
+def _utf16_cumulative(text: str) -> list[int]:
+    """cum[i] = UTF-16 длина префикса text[:i]."""
+    cum = [0]
+    for ch in text:
+        cum.append(cum[-1] + (2 if ord(ch) > 0xFFFF else 1))
+    return cum
+
+
+def _entity_slice_for_chunk(
+    e: MessageEntity,
+    u0_c: int,
+    u1_c: int,
+) -> MessageEntity | None:
+    u0_e, u1_e = e.offset, e.offset + e.length
+    a, b = max(u0_e, u0_c), min(u1_e, u1_c)
+    if a >= b:
+        return None
+    return MessageEntity(
+        e.type,
+        offset=a - u0_c,
+        length=b - a,
+        url=e.url,
+        user=e.user,
+        language=e.language,
+        custom_emoji_id=e.custom_emoji_id,
+        date_time_format=e.date_time_format,
+        unix_time=e.unix_time,
+    )
 
 
 def _utf16_truncate(s: str, max_utf16: int) -> tuple[str, str]:
@@ -117,6 +185,144 @@ def plain_text_entities(text: str) -> tuple[MessageEntity, ...]:
     return tuple(entities)
 
 
+_HTML_TAG_RE = re.compile(r"<\s*[/a-zA-Z][a-zA-Z0-9]*")
+
+
+def _looks_like_html(s: str) -> bool:
+    return bool(_HTML_TAG_RE.search(s))
+
+
+def _entity_utf16_range(e: MessageEntity) -> tuple[int, int]:
+    """Интервал [u0, u1) в UTF-16 code units."""
+    return (e.offset, e.offset + e.length)
+
+
+def _ranges_overlap_u16(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return max(a[0], b[0]) < min(a[1], b[1])
+
+
+def _merge_entities_no_utf16_overlap(
+    primary: tuple[MessageEntity, ...],
+    secondary: tuple[MessageEntity, ...],
+    text: str,
+) -> tuple[MessageEntity, ...]:
+    """Добавляет secondary, если диапазон UTF-16 не пересекается с primary."""
+    if not secondary:
+        return primary
+    prim_ranges = [_entity_utf16_range(e) for e in primary]
+    out = list(primary)
+    for e in secondary:
+        er = _entity_utf16_range(e)
+        if any(_ranges_overlap_u16(er, pr) for pr in prim_ranges):
+            continue
+        out.append(e)
+        prim_ranges.append(er)
+    out.sort(key=lambda x: (x.offset, x.length))
+    return tuple(out)
+
+
+class _CaptionHTMLEntityParser(HTMLParser):
+    """Один проход: plain + MessageEntity (b/i/u/s/code/pre/a/br/p)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+        self._stack: list[tuple[str, int, dict[str, str]]] = []
+        self._ent: list[MessageEntity] = []
+
+    def _cur_len(self) -> int:
+        return sum(len(x) for x in self._parts)
+
+    def handle_starttag(self, tag: str, attrs: Any) -> None:
+        t = tag.lower()
+        if t in ("br", "br/"):
+            self._parts.append("\n")
+            return
+        if t == "p":
+            if self._parts and not str(self._parts[-1]).endswith("\n"):
+                self._parts.append("\n")
+            return
+        ad: dict[str, str] = {}
+        if attrs:
+            for k, v in attrs:
+                if v is not None:
+                    ad[str(k).lower()] = str(v)
+        self._stack.append((t, self._cur_len(), ad))
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("br", "br/"):
+            return
+        if t == "p":
+            self._parts.append("\n")
+            return
+        if not self._stack or self._stack[-1][0] != t:
+            return
+        open_tag, start, attrs = self._stack.pop()
+        end = self._cur_len()
+        if start < end:
+            full = "".join(self._parts)
+            sub = full[start:end]
+            off = _utf16_offset(full, start)
+            ln = _utf16_len(sub)
+            if open_tag in ("b", "strong"):
+                self._ent.append(MessageEntity(MessageEntity.BOLD, offset=off, length=ln))
+            elif open_tag in ("i", "em"):
+                self._ent.append(MessageEntity(MessageEntity.ITALIC, offset=off, length=ln))
+            elif open_tag == "u":
+                self._ent.append(MessageEntity(MessageEntity.UNDERLINE, offset=off, length=ln))
+            elif open_tag in ("s", "strike", "del", "strikethrough"):
+                self._ent.append(MessageEntity(MessageEntity.STRIKETHROUGH, offset=off, length=ln))
+            elif open_tag == "code":
+                self._ent.append(MessageEntity(MessageEntity.CODE, offset=off, length=ln))
+            elif open_tag == "pre":
+                self._ent.append(MessageEntity(MessageEntity.PRE, offset=off, length=ln))
+            elif open_tag == "a":
+                href = (attrs.get("href") or "").strip()
+                if href.startswith("http://") or href.startswith("https://"):
+                    self._ent.append(
+                        MessageEntity(
+                            MessageEntity.TEXT_LINK,
+                            offset=off,
+                            length=ln,
+                            url=href,
+                        )
+                    )
+        if open_tag in _HTML_BLOCK_CLOSE_NEWLINE:
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        self._parts.append(data)
+
+
+def _html_to_plain_and_entities(html: str) -> tuple[str, tuple[MessageEntity, ...]]:
+    p = _CaptionHTMLEntityParser()
+    p.feed(html)
+    p.close()
+    plain = "".join(p._parts)
+    ent = tuple(sorted(p._ent, key=lambda e: (e.offset, e.length)))
+    return plain, ent
+
+
+def caption_plain_and_entities(raw: str) -> tuple[str, tuple[MessageEntity, ...]]:
+    """
+    Plain-текст без HTML-тегов + сущности (жирный/курсив/ссылки из HTML, если были теги).
+    Иначе — тот же текст и plain_text_entities (URL, #, @).
+    """
+    s = (raw or "").strip()
+    if not s:
+        return "", ()
+    if _looks_like_html(s):
+        try:
+            plain, html_ent = _html_to_plain_and_entities(s)
+            pe = plain_text_entities(plain)
+            merged = _merge_entities_no_utf16_overlap(html_ent, pe, plain)
+            return plain, merged
+        except Exception:
+            pass
+    return s, plain_text_entities(s)
+
+
 def _merge_entities(*groups: tuple[MessageEntity, ...]) -> tuple[MessageEntity, ...]:
     flat: list[MessageEntity] = []
     for g in groups:
@@ -125,26 +331,35 @@ def _merge_entities(*groups: tuple[MessageEntity, ...]) -> tuple[MessageEntity, 
     return tuple(flat)
 
 
-def _chunk_plain_messages(
+def _chunk_messages_with_entities(
     text: str,
+    entities: tuple[MessageEntity, ...],
     *,
     max_utf16: int,
 ) -> tuple[tuple[str, tuple[MessageEntity, ...]], ...]:
     if not text:
         return ()
+    cum = _utf16_cumulative(text)
     chunks: list[tuple[str, tuple[MessageEntity, ...]]] = []
     rest = text
+    rest_start = 0
     while rest:
         head, tail = _utf16_truncate(rest, max_utf16)
-        chunks.append((head, plain_text_entities(head)))
+        head_len = len(head)
+        chunk_start = rest_start
+        chunk_end = rest_start + head_len
+        u0_c = cum[chunk_start]
+        u1_c = cum[chunk_end]
+        chunk_ents: list[MessageEntity] = []
+        for e in entities:
+            sliced = _entity_slice_for_chunk(e, u0_c, u1_c)
+            if sliced is not None:
+                chunk_ents.append(sliced)
+        chunk_ents.sort(key=lambda x: (x.offset, x.length))
+        chunks.append((head, tuple(chunk_ents)))
         rest = tail
+        rest_start = chunk_end
     return tuple(chunks)
-
-
-def _entities_fitting_prefix(
-    entities: tuple[MessageEntity, ...], prefix_utf16_len: int
-) -> tuple[MessageEntity, ...]:
-    return tuple(e for e in entities if e.offset + e.length <= prefix_utf16_len)
 
 
 @dataclass(frozen=True)
@@ -165,7 +380,11 @@ def build_caption_payload(
 ) -> CaptionPayload:
     """
     Собирает подпись: форматирование plain text + опциональная ссылка на оригинал.
-    Хвост, не помещающийся в media_max_utf16, уходит в continuation.
+
+    Если текст целиком помещается в media_max_utf16 — кладём его в поле text (подпись к медиа).
+    Если нет — подпись к медиа пустая (text=None), весь текст в continuation
+    (отправлять отдельными сообщениями, reply на сообщение с контентом).
+    Для длинного текста со ссылкой в continuation подставляем сам URL — его подхватит entity url.
     """
     base = (base_caption or "").strip()
     url = (original_url or "").strip()
@@ -177,50 +396,38 @@ def build_caption_payload(
         return CaptionPayload(text=None, entities=(), continuation=())
 
     if not want_link:
-        full = base
-        ent = plain_text_entities(full)
+        full, ent = caption_plain_and_entities(base)
         if _utf16_len(full) <= media_max_utf16:
             return CaptionPayload(text=full, entities=ent, continuation=())
-        head, tail = _utf16_truncate(full, media_max_utf16)
-        hlen = _utf16_len(head)
         return CaptionPayload(
-            text=head,
-            entities=_entities_fitting_prefix(ent, hlen),
-            continuation=_chunk_plain_messages(tail, max_utf16=continuation_max_utf16),
+            text=None,
+            entities=(),
+            continuation=_chunk_messages_with_entities(
+                full, ent, max_utf16=continuation_max_utf16
+            ),
         )
 
-    full = f"{base}{sep}{label}"
+    plain, ent_base = caption_plain_and_entities(base)
+    full_with_label = f"{plain}{sep}{label}"
     link_ent = MessageEntity(
-        type=MessageEntity.TEXT_LINK,
-        offset=_utf16_offset(full, len(base) + len(sep)),
+        MessageEntity.TEXT_LINK,
+        offset=_utf16_offset(full_with_label, len(plain) + len(sep)),
         length=_utf16_len(label),
         url=url,
     )
-    ent = _merge_entities(plain_text_entities(full), (link_ent,))
+    merged = _merge_entities(ent_base, (link_ent,))
+    ent = _merge_entities_no_utf16_overlap(merged, plain_text_entities(full_with_label), full_with_label)
 
-    if _utf16_len(full) <= media_max_utf16:
-        return CaptionPayload(text=full, entities=ent, continuation=())
+    if _utf16_len(full_with_label) <= media_max_utf16:
+        return CaptionPayload(text=full_with_label, entities=ent, continuation=())
 
-    suffix = f"{sep}{label}"
-    suflen = _utf16_len(suffix)
-    room_for_base = max(0, media_max_utf16 - suflen)
-    base_head, base_tail = _utf16_truncate(base, room_for_base)
-    head = f"{base_head}{suffix}"
-    head_plain = plain_text_entities(head)
-    link_off = _utf16_offset(head, len(base_head) + len(sep))
-    head_link = MessageEntity(
-        type=MessageEntity.TEXT_LINK,
-        offset=link_off,
-        length=_utf16_len(label),
-        url=url,
-    )
-    head_entities = _merge_entities(head_plain, (head_link,))
-
-    if not base_tail:
-        return CaptionPayload(text=head, entities=head_entities, continuation=())
-
+    full_for_messages = f"{plain}{sep}{url}"
+    extra = plain_text_entities(full_for_messages)
+    cont_ent = _merge_entities_no_utf16_overlap(ent_base, extra, full_for_messages)
     return CaptionPayload(
-        text=head,
-        entities=head_entities,
-        continuation=_chunk_plain_messages(base_tail, max_utf16=continuation_max_utf16),
+        text=None,
+        entities=(),
+        continuation=_chunk_messages_with_entities(
+            full_for_messages, cont_ent, max_utf16=continuation_max_utf16
+        ),
     )

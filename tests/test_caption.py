@@ -1,6 +1,10 @@
 from telegram import MessageEntity
 
-from app.presentation.telegram.caption import build_caption_payload, plain_text_entities
+from app.presentation.telegram.caption import (
+    build_caption_payload,
+    caption_plain_and_entities,
+    plain_text_entities,
+)
 
 
 def test_build_caption_payload_with_original_link() -> None:
@@ -37,9 +41,48 @@ def test_build_caption_payload_long_text_continuation() -> None:
         original_url="",
         link_text="",
     )
-    assert payload.text is not None
+    assert payload.text is None
     assert payload.continuation
-    assert "".join(p[0] for p in payload.continuation) == body[len(payload.text) :]
+    assert "".join(p[0] for p in payload.continuation) == body
+
+
+def test_caption_plain_and_entities_html_bold() -> None:
+    plain, ent = caption_plain_and_entities("<b>Hi</b> there")
+    assert plain == "Hi there"
+    assert len(ent) == 1
+    assert ent[0].type == MessageEntity.BOLD
+    assert ent[0].offset == 0
+    assert ent[0].length == 2
+
+
+def test_caption_plain_and_entities_html_link() -> None:
+    plain, ent = caption_plain_and_entities(
+        'See <a href="https://example.com/x">here</a> now'
+    )
+    assert plain == "See here now"
+    assert any(
+        e.type == MessageEntity.TEXT_LINK and e.url == "https://example.com/x"
+        for e in ent
+    )
+
+
+def test_caption_plain_and_entities_html_block_div_newlines() -> None:
+    plain, _ = caption_plain_and_entities("<div>line1</div><div>line2</div>")
+    assert "line1" in plain and "line2" in plain
+    assert "\n" in plain
+    assert "line1line2" not in plain
+
+
+def test_build_caption_payload_html_in_base() -> None:
+    payload = build_caption_payload(
+        base_caption="<b>Bold</b> text",
+        include_original_link=False,
+        original_url="",
+        link_text="",
+    )
+    assert payload.text == "Bold text"
+    types = {e.type for e in payload.entities}
+    assert MessageEntity.BOLD in types
 
 
 def test_plain_text_entities_hashtag_and_url() -> None:

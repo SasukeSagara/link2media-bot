@@ -20,6 +20,7 @@ RUN if [ "$INSTALL_FFMPEG" = "true" ]; then \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --no-dev
 
+# Весь код приложения (при сомнениях в кэше: docker compose build --no-cache)
 COPY . .
 
 # Запуск из виртуального окружения uv

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import html as html_module
 import json
 import logging
 import re
 import time
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlunparse
@@ -16,6 +18,15 @@ from app.config import get_settings
 from app.domain.video_meta import VideoMeta, build_video_meta
 
 logger = logging.getLogger(__name__)
+
+TIKTOK_BROWSER_HEADERS: dict[str, str] = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/122.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "ru,en;q=0.9",
+}
 
 _TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
 _TT_PHOTO_IN_PATH_RE = re.compile(r"/photo/(\d+)(?=[/?#]|$)", re.IGNORECASE)
@@ -73,6 +84,40 @@ def normalize_input_url(url: str) -> str:
     return urlunparse((p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(keep_q), ""))
 
 
+def is_tiktok_page_url(url: str) -> bool:
+    """Страница TikTok (видео/фото/профиль по ссылке с tiktok.com)."""
+    u = (url or "").strip().lower()
+    return "tiktok.com" in u
+
+
+def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None:
+    """Сырой HTML страницы (для DOM video-desc и fallback photo)."""
+    try:
+        req = urllib.request.Request(url.strip(), headers=TIKTOK_BROWSER_HEADERS)
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return resp.read().decode("utf-8", errors="ignore")
+    except (urllib.error.URLError, OSError, TimeoutError):
+        logger.debug("TikTok: не удалось загрузить HTML: %s", url, exc_info=True)
+        return None
+
+
+def build_video_meta_with_tiktok_page_html(
+    info: dict[str, Any],
+    page_html: str | None,
+) -> VideoMeta:
+    """
+    Универсальная сборка VideoMeta для TikTok: если в HTML есть video-desc, подменяем description
+    (переносы как в браузере), иначе — только поля из info (yt-dlp / JSON).
+    """
+    if page_html:
+        dom = _extract_tiktok_video_desc_from_html(page_html)
+        if dom:
+            merged = dict(info)
+            merged["description"] = dom
+            return build_video_meta(merged)
+    return build_video_meta(info)
+
+
 def is_tiktok_photo_url(url: str) -> bool:
     raw = (url or "").strip()
     low = raw.lower()
@@ -122,6 +167,61 @@ def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
         return parsed if isinstance(parsed, dict) else None
     except json.JSONDecodeError:
         return None
+
+
+class _TikTokVideoDescDomParser(HTMLParser):
+    """Текст из div[data-e2e=video-desc]: <br> → \\n (как в браузере)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+        self._active = False
+        self._div_stack = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        ad = {str(k).lower(): (v if v is not None else "") for k, v in attrs}
+        if tag == "div" and ad.get("data-e2e") == "video-desc":
+            self._active = True
+            self._div_stack = 1
+            return
+        if not self._active:
+            return
+        if tag == "br":
+            self._parts.append("\n")
+            return
+        if tag == "div":
+            self._div_stack += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._active:
+            return
+        if tag == "div":
+            self._div_stack -= 1
+            if self._div_stack <= 0:
+                self._active = False
+
+    def handle_data(self, data: str) -> None:
+        if self._active:
+            self._parts.append(data)
+
+
+def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
+    """Достаёт описание из разметки страницы (переносы как у <br> в DOM)."""
+    if not page_html or "video-desc" not in page_html:
+        return None
+    p = _TikTokVideoDescDomParser()
+    try:
+        p.feed(page_html)
+        p.close()
+    except Exception:
+        logger.debug("разбор DOM video-desc не удался", exc_info=True)
+        return None
+    raw = "".join(p._parts)
+    if not raw.strip():
+        return None
+    t = html_module.unescape(raw)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
 
 
 def _iter_dicts(node: Any) -> Any:
@@ -234,30 +334,19 @@ def _extract_tiktok_oembed(url: str, headers: dict[str, str]) -> tuple[str | Non
 
 
 def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], VideoMeta]:
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/122.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "ru,en;q=0.9",
-    }
     fetch_url = tiktok_photo_url_to_video_url(url)
     if fetch_url != url:
         logger.info(
             "TikTok photo: загружаем HTML как /video/ (тот же id), в SSR для /photo/ нет imagePost"
         )
-    try:
-        req = urllib.request.Request(fetch_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-    except (urllib.error.URLError, OSError, TimeoutError):
-        logger.exception("не удалось загрузить TikTok photo-страницу")
+    html = fetch_tiktok_page_html(fetch_url)
+    if not html:
+        logger.error("не удалось загрузить TikTok photo-страницу")
         return [], VideoMeta.fallback()
 
     urls, desc, uploader = _extract_tiktok_photo_media(html)
     if not urls:
-        thumb, title = _extract_tiktok_oembed(fetch_url, headers)
+        thumb, title = _extract_tiktok_oembed(fetch_url, TIKTOK_BROWSER_HEADERS)
         if thumb:
             urls = [thumb]
         if not desc and title:
@@ -267,12 +356,13 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
         return [], VideoMeta.fallback()
 
     logger.info("TikTok photo fallback: найдено изображений: %s", len(urls))
-    meta = build_video_meta(
+    meta = build_video_meta_with_tiktok_page_html(
         {
             "title": (desc or "").strip(),
             "description": (desc or "").strip(),
             "uploader": (uploader or "").strip(),
-        }
+        },
+        html,
     )
 
     paths: list[Path] = []
@@ -283,7 +373,7 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
     for i, img_url in enumerate(urls):
         dest = out_dir / f"tt_photo_{post_id}_{i}.jpg"
         try:
-            _http_download_file(img_url, dest, headers)
+            _http_download_file(img_url, dest, TIKTOK_BROWSER_HEADERS)
             paths.append(dest)
         except (urllib.error.URLError, OSError, TimeoutError):
             logger.exception("скачивание TikTok photo кадра %s не удалось", i)
