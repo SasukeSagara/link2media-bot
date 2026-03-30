@@ -52,6 +52,7 @@ _TT_PHOTO_RE = re.compile(
     r"^https?://(?:www\.|m\.)?tiktok\.com/@[^/]+/photo/\d+/?",
     re.IGNORECASE,
 )
+_TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
 
 
 def _formats_have_video(formats: list[dict[str, Any]]) -> bool:
@@ -103,6 +104,21 @@ def _normalize_input_url(url: str) -> str:
 
 def _is_tiktok_photo_url(url: str) -> bool:
     return bool(_TT_PHOTO_RE.match(url.strip()))
+
+
+def _tiktok_photo_to_video_url(url: str) -> str | None:
+    try:
+        p = urlparse(url.strip())
+    except Exception:
+        return None
+    if "tiktok.com" not in (p.netloc or "").lower():
+        return None
+    m = _TT_PHOTO_PATH_RE.match(p.path or "")
+    if not m:
+        return None
+    user = m.group("user")
+    post_id = m.group("id")
+    return f"{p.scheme or 'https'}://www.tiktok.com/@{user}/video/{post_id}"
 
 
 def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
@@ -419,7 +435,14 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         paths = [p for p in paths if p.exists()]
         if paths:
             return DownloadResult.gallery(paths, meta)
-        logger.warning("TikTok photo fallback до yt-dlp не дал файлов, пробуем yt-dlp")
+        logger.warning("TikTok photo fallback до yt-dlp не дал файлов, пробуем /video/{id}")
+        video_alt_url = _tiktok_photo_to_video_url(normalized_url)
+        if video_alt_url:
+            path, meta_v = _download_single_video_file(video_alt_url, out_dir, inline=inline)
+            if path and path.exists():
+                return DownloadResult.video(path, meta_v)
+        # Не вызываем extract_info повторно для /photo/: он стабильно падает Unsupported URL.
+        return DownloadResult.video(None, meta_fb)
 
     try:
         with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
