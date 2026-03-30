@@ -65,18 +65,22 @@ def _normalize_caption_text(raw: Any) -> str:
     return text
 
 
-def _finalize_caption_text(text: str, *, max_len: int = 1024) -> str:
+_CAPTION_MAX_RAW = 16000
+
+
+def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str:
+    """Нормализует текст подписи; лимит — защита от аномально длинных ответов API (не лимит Telegram)."""
     t = text.strip()
     if not t:
         return ""
     t = re.sub(r"(?<!\n)\s+(?=(?:#\w+[\s]*){2,}$)", "\n", t)
     if len(t) <= max_len:
         return t
-    cut = t[:max_len]
+    cut = t[: max_len - 1].rstrip()
     pivot = max(cut.rfind("\n"), cut.rfind(" "))
-    if pivot >= max_len - 80:
-        cut = cut[:pivot]
-    return cut.rstrip()
+    if pivot >= max_len - 120:
+        cut = cut[:pivot].rstrip()
+    return cut + "…"
 
 
 def build_video_meta(info: dict[str, Any]) -> VideoMeta:

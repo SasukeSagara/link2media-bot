@@ -35,7 +35,7 @@ from app.presentation.telegram.delivery import (
     upload_video_to_cache_or_user,
     upload_video_note_to_cache_or_user,
 )
-from app.presentation.telegram.caption import build_caption_payload
+from app.presentation.telegram.caption import CaptionPayload, build_caption_payload
 from app.presentation.telegram.i18n import locale_label, normalize_locale_code, t
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
@@ -170,6 +170,11 @@ def _prepare_video_note_sync(source_path: Path) -> Path | None:
 
 async def _prepare_video_note(source_path: Path) -> Path | None:
     return await asyncio.to_thread(_prepare_video_note_sync, source_path)
+
+
+async def _send_caption_continuation(msg, payload: CaptionPayload) -> None:
+    for text, entities in payload.continuation:
+        await msg.reply_text(text, entities=entities)
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -310,14 +315,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         result,
         send_original_caption=prefs.send_original_caption,
     )
-    caption_payload = build_caption_payload(
-        base_caption=prepared.caption,
-        include_original_link=prefs.send_original_caption and s.send_original_link,
-        original_url=url,
-        link_text=t(locale, "original_link_text"),
-    )
 
     if prepared.kind == "gallery":
+        caption_payload = build_caption_payload(
+            base_caption=prepared.caption,
+            include_original_link=prefs.send_original_caption and s.send_original_link,
+            original_url=url,
+            link_text=t(locale, "original_link_text"),
+        )
         try:
             if not prepared.gallery_paths:
                 await msg.reply_text(
@@ -331,6 +336,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 caption_entities=caption_payload.entities,
                 locale=locale,
             )
+            await _send_caption_continuation(msg, caption_payload)
         finally:
             service.cleanup_result(result)
         return
@@ -354,6 +360,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await msg.reply_text(
                     t(locale, "video_note_fallback")
                 )
+                caption_payload = build_caption_payload(
+                    base_caption=prepared.caption,
+                    include_original_link=prefs.send_original_caption and s.send_original_link,
+                    original_url=url,
+                    link_text=t(locale, "original_link_text"),
+                )
                 with path.open("rb") as f:
                     await msg.reply_video(
                         video=f,
@@ -361,13 +373,34 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                         caption=caption_payload.text,
                         caption_entities=caption_payload.entities,
                     )
+                await _send_caption_continuation(msg, caption_payload)
             finally:
                 if video_note_path and video_note_path != path:
                     try:
                         video_note_path.unlink(missing_ok=True)
                     except OSError:
                         pass
+            if sent_as_video_note:
+                caption_payload = build_caption_payload(
+                    base_caption=prepared.caption,
+                    include_original_link=prefs.send_original_caption and s.send_original_link,
+                    original_url=url,
+                    link_text=t(locale, "original_link_text"),
+                    media_max_utf16=4096,
+                )
+                if caption_payload.text:
+                    await msg.reply_text(
+                        caption_payload.text,
+                        entities=caption_payload.entities,
+                    )
+                await _send_caption_continuation(msg, caption_payload)
         else:
+            caption_payload = build_caption_payload(
+                base_caption=prepared.caption,
+                include_original_link=prefs.send_original_caption and s.send_original_link,
+                original_url=url,
+                link_text=t(locale, "original_link_text"),
+            )
             with path.open("rb") as f:
                 await msg.reply_video(
                     video=f,
@@ -375,11 +408,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     caption=caption_payload.text,
                     caption_entities=caption_payload.entities,
                 )
-        if sent_as_video_note and caption_payload.text:
-            await msg.reply_text(
-                caption_payload.text,
-                entities=caption_payload.entities,
-            )
+            await _send_caption_continuation(msg, caption_payload)
     except FileTooLargeError:
         await msg.reply_text(t(locale, "file_too_large"))
     finally:

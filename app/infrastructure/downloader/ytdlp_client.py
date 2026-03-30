@@ -74,7 +74,12 @@ def extract_info(url: str) -> dict[str, Any] | None:
         except YtDlpDownloadError as e:
             last_err = e
             text = str(e).lower()
-            if "timed out" not in text and "network" not in text:
+            if (
+                "timed out" not in text
+                and "network" not in text
+                and "incomplete" not in text
+                and "error reading response" not in text
+            ):
                 raise
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last_err = e

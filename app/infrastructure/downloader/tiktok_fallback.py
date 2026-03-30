@@ -18,6 +18,28 @@ from app.domain.video_meta import VideoMeta, build_video_meta
 logger = logging.getLogger(__name__)
 
 _TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
+_TT_PHOTO_IN_PATH_RE = re.compile(r"/photo/(\d+)(?=[/?#]|$)", re.IGNORECASE)
+
+
+def tiktok_photo_url_to_video_url(url: str) -> str:
+    """Тот же aweme id: SSR для /photo/ не отдаёт webapp.video-detail с imagePost; /video/ — отдаёт.
+
+    yt-dlp TikTokIE матчит только /video/, иначе срабатывает generic и часто падает на чтении HTML.
+    """
+    raw = (url or "").strip()
+    if "/photo/" not in raw.lower():
+        return url
+    try:
+        p = urlparse(raw)
+    except Exception:
+        return url
+    if "tiktok.com" not in (p.netloc or "").lower():
+        return url
+    path = p.path or ""
+    new_path, n = _TT_PHOTO_IN_PATH_RE.subn(r"/video/\1", path)
+    if not n:
+        return url
+    return urlunparse((p.scheme, p.netloc, new_path, p.params, p.query, p.fragment))
 
 
 def normalize_input_url(url: str) -> str:
@@ -220,8 +242,13 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
         ),
         "Accept-Language": "ru,en;q=0.9",
     }
+    fetch_url = tiktok_photo_url_to_video_url(url)
+    if fetch_url != url:
+        logger.info(
+            "TikTok photo: загружаем HTML как /video/ (тот же id), в SSR для /photo/ нет imagePost"
+        )
     try:
-        req = urllib.request.Request(url, headers=headers)
+        req = urllib.request.Request(fetch_url, headers=headers)
         with urllib.request.urlopen(req, timeout=60) as resp:
             html = resp.read().decode("utf-8", errors="ignore")
     except (urllib.error.URLError, OSError, TimeoutError):
@@ -230,7 +257,7 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
 
     urls, desc, uploader = _extract_tiktok_photo_media(html)
     if not urls:
-        thumb, title = _extract_tiktok_oembed(url, headers)
+        thumb, title = _extract_tiktok_oembed(fetch_url, headers)
         if thumb:
             urls = [thumb]
         if not desc and title:
