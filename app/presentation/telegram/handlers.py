@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
+from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from app.access import deny_inline_answer, deny_message, is_user_allowed
 from app.application.download_service import DownloadService
+from app.application.user_preferences_service import UserPreferencesService
 from app.application.errors import (
+    DownloadError,
     DownloadTimeoutError,
     FileTooLargeError,
     map_download_error_to_message,
@@ -28,11 +31,53 @@ from app.presentation.telegram.delivery import (
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
 
+_SETTINGS_CAPTION = "settings:toggle:caption"
+_SETTINGS_VIDEO_NOTE = "settings:toggle:video_note"
+_SETTINGS_RESET = "settings:reset"
+
+
+def _prefs_service(context: ContextTypes.DEFAULT_TYPE) -> UserPreferencesService:
+    svc = context.bot_data.get("user_preferences_service")
+    if not isinstance(svc, UserPreferencesService):
+        raise RuntimeError("UserPreferencesService не инициализирован")
+    return svc
+
+
+def _settings_markup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("Оригинальный caption: переключить", callback_data=_SETTINGS_CAPTION)],
+            [InlineKeyboardButton("Video note: переключить", callback_data=_SETTINGS_VIDEO_NOTE)],
+            [InlineKeyboardButton("Сбросить в дефолт", callback_data=_SETTINGS_RESET)],
+        ]
+    )
+
+
+def _state_icon(value: bool) -> str:
+    return "ON" if value else "OFF"
+
+
+def _render_settings_text(
+    *,
+    send_original_caption: bool,
+    prefer_video_note: bool,
+) -> str:
+    return (
+        "Персональные настройки:\n\n"
+        f"- SEND_ORIGINAL_CAPTION: {_state_icon(send_original_caption)}\n"
+        f"- PREFER_VIDEO_NOTE: {_state_icon(prefer_video_note)}\n\n"
+        "Примечание: video note применяется только для обычных сообщений. "
+        "В inline используется fallback на обычное видео."
+    )
+
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if not msg:
+        return
     uid = update.effective_user.id if update.effective_user else None
     if not is_user_allowed(uid):
-        await update.effective_message.reply_text("Доступ к боту ограничен.")
+        await msg.reply_text("Доступ к боту ограничен.")
         return
 
     s = get_settings()
@@ -43,7 +88,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "(канал/группа, бот — админ), иначе inline использует ваш ЛС "
             "(нужен /start у бота)."
         )
-    await update.effective_message.reply_text(
+    await msg.reply_text(
         "Пришлите ссылку — скачаю видео или альбом (фото/карусель), если yt-dlp это отдаёт.\n\n"
         "Поддерживаются сайты из yt-dlp (TikTok, Instagram*, YouTube Shorts и др.).\n"
         "В любом чате: @%s и вставьте ссылку.\n"
@@ -56,6 +101,60 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await cmd_start(update, context)
+
+
+async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    msg = update.effective_message
+    if not msg:
+        return
+    uid = update.effective_user.id if update.effective_user else None
+    if not is_user_allowed(uid):
+        await deny_message(update)
+        return
+    if uid is None:
+        return
+    prefs = _prefs_service(context).get_effective(uid)
+    await msg.reply_text(
+        _render_settings_text(
+            send_original_caption=prefs.send_original_caption,
+            prefer_video_note=prefs.prefer_video_note,
+        ),
+        reply_markup=_settings_markup(),
+    )
+
+
+async def on_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    if not q:
+        return
+    uid = q.from_user.id if q.from_user else None
+    if not is_user_allowed(uid):
+        await q.answer("Доступ ограничен.", show_alert=True)
+        return
+    if uid is None:
+        await q.answer()
+        return
+    svc = _prefs_service(context)
+    if q.data == _SETTINGS_CAPTION:
+        prefs = svc.toggle_send_original_caption(uid)
+        await q.answer("SEND_ORIGINAL_CAPTION обновлён")
+    elif q.data == _SETTINGS_VIDEO_NOTE:
+        prefs = svc.toggle_prefer_video_note(uid)
+        await q.answer("PREFER_VIDEO_NOTE обновлён")
+    elif q.data == _SETTINGS_RESET:
+        prefs = svc.reset_overrides(uid)
+        await q.answer("Оверрайды сброшены")
+    else:
+        await q.answer()
+        return
+
+    await q.edit_message_text(
+        _render_settings_text(
+            send_original_caption=prefs.send_original_caption,
+            prefer_video_note=prefs.prefer_video_note,
+        ),
+        reply_markup=_settings_markup(),
+    )
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -76,16 +175,18 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     dq: DownloadQueue = context.bot_data["download_queue"]
     service = DownloadService(dq)
 
+    if uid is None:
+        return
     try:
         result = await service.download(source, url, inline=False)
-    except Exception as e:
+    except DownloadError as e:
         await msg.reply_text(map_download_error_to_message(e))
         return
 
-    s = get_settings()
+    prefs = _prefs_service(context).get_effective(uid)
     prepared = service.prepare_message_result(
         result,
-        send_original_caption=s.send_original_caption,
+        send_original_caption=prefs.send_original_caption,
     )
 
     if prepared.kind == "gallery":
@@ -111,12 +212,24 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     try:
         service.validate_video_size(path)
-        with path.open("rb") as f:
-            await msg.reply_video(
-                video=f,
-                supports_streaming=True,
-                caption=prepared.caption,
-            )
+        if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            try:
+                with path.open("rb") as f:
+                    await msg.reply_video_note(video_note=f)
+            except TelegramError:
+                with path.open("rb") as f:
+                    await msg.reply_video(
+                        video=f,
+                        supports_streaming=True,
+                        caption=prepared.caption,
+                    )
+        else:
+            with path.open("rb") as f:
+                await msg.reply_video(
+                    video=f,
+                    supports_streaming=True,
+                    caption=prepared.caption,
+                )
     except FileTooLargeError:
         await msg.reply_text("Файл больше 50 МБ — Telegram не примет такое видео от бота.")
     finally:
@@ -131,8 +244,10 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not is_user_allowed(uid):
         await deny_inline_answer(q)
         return
+    if uid is None:
+        return
 
-    s = get_settings()
+    prefs = _prefs_service(context).get_effective(uid)
     query = (q.query or "").strip()
     resolved = resolve_url_from_text(query)
     if not resolved:
@@ -148,7 +263,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             source,
             url,
             inline=True,
-            timeout_sec=s.inline_timeout_sec,
+            timeout_sec=get_settings().inline_timeout_sec,
         )
     except DownloadTimeoutError:
         await answer_inline_timeout(q, url)
@@ -166,7 +281,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await answer_inline_download_failed(q, url)
         return
 
-    cache_id = s.cache_chat_id
+    cache_id = get_settings().cache_chat_id
     user_id = q.from_user.id
 
     try:
@@ -186,7 +301,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await answer_inline_unavailable(q, url)
             return
 
-        cap = meta.caption if s.send_original_caption else None
+        cap = meta.caption if prefs.send_original_caption else None
         await answer_inline_cached_video(
             q,
             file_id=file_id,

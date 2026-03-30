@@ -19,6 +19,7 @@ Telegram-бот для скачивания медиа по ссылкам (ви
 - Inline-режим с graceful fallback для неподдерживаемых сценариев
 - Ограничение доступа по whitelist (`ALLOWED_USER_IDS`)
 - Настраиваемые лимиты и retry-политика через env
+- Персональные настройки через `/settings` (caption/video note)
 - Correlation id (`job`) в логах и метрики очереди
 
 ## Быстрый старт
@@ -57,8 +58,20 @@ docker compose up -d --build
 - `MAX_VIDEO_BYTES`
 - `MAX_PHOTO_BYTES`
 - `NETWORK_RETRY_ATTEMPTS`
+- `SEND_ORIGINAL_CAPTION`
+- `PREFER_VIDEO_NOTE`
+- `USER_PREFS_DB_PATH`
 
 Смотрите пример: [`env.example`](env.example)
+
+## Персональные настройки
+
+Команда `/settings` открывает меню персональных оверрайдов пользователя:
+
+- `SEND_ORIGINAL_CAPTION` — включить/выключить отправку оригинального описания;
+- `PREFER_VIDEO_NOTE` — предпочитать отправку как video note в обычном чате.
+
+Приоритет настроек: `user override > env default`.
 
 ## Документация
 

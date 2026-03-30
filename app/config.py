@@ -95,6 +95,15 @@ class Settings(BaseSettings):
         default=False,
         validation_alias="SEND_ORIGINAL_CAPTION",
     )
+    prefer_video_note: bool = Field(
+        default=False,
+        validation_alias="PREFER_VIDEO_NOTE",
+    )
+    user_prefs_db_path: str = Field(
+        default="data/user_prefs.sqlite3",
+        min_length=1,
+        validation_alias="USER_PREFS_DB_PATH",
+    )
 
     @field_validator("log_level", mode="before")
     @classmethod

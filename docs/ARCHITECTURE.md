@@ -14,8 +14,9 @@
 1. Telegram update приходит в `presentation/telegram/handlers.py`.
 2. Handler извлекает URL и вызывает `DownloadService`.
 3. `DownloadService` ставит задачу в `DownloadQueue` и получает `DownloadResult`.
-4. `presentation/telegram/delivery.py` отправляет результат в Telegram.
-5. Временные файлы очищаются централизованно в сервисе.
+4. Handler вычисляет effective-предпочтения пользователя через `UserPreferencesService`.
+5. `presentation/telegram/delivery.py` отправляет результат в Telegram с учётом effective-настроек.
+6. Временные файлы очищаются централизованно в сервисе.
 
 ## Ключевые принципы
 
@@ -23,6 +24,7 @@
 - Доменные сущности не зависят от Telegram/yt-dlp.
 - Все операционные лимиты и ретраи настраиваются через `Settings`/env.
 - Ошибки типизированы и централизованно мапятся в user-facing сообщения.
+- Персональные настройки имеют приоритет над глобальными env-дефолтами.
 
 ## Наблюдаемость
 

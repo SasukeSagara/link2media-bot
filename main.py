@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from telegram import Update
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     InlineQueryHandler,
     MessageHandler,
@@ -16,7 +17,18 @@ from telegram.ext import (
 
 from app.application.context import get_current_job_id
 from app.config import get_settings
-from app.presentation.telegram.handlers import cmd_help, cmd_start, on_inline_query, on_text
+from app.application.user_preferences_service import UserPreferencesService
+from app.infrastructure.user_preferences.sqlite_repository import (
+    SQLiteUserPreferencesRepository,
+)
+from app.presentation.telegram.handlers import (
+    cmd_help,
+    cmd_settings,
+    cmd_start,
+    on_inline_query,
+    on_settings_callback,
+    on_text,
+)
 from app.infrastructure.queue.download_queue import DownloadQueue
 
 
@@ -56,6 +68,11 @@ def main() -> None:
         )
         await q.start()
         app.bot_data["download_queue"] = q
+        prefs_repo = SQLiteUserPreferencesRepository(settings.user_prefs_db_path)
+        app.bot_data["user_preferences_service"] = UserPreferencesService(
+            prefs_repo,
+            settings,
+        )
 
     async def post_shutdown(app: Application) -> None:
         q = app.bot_data.get("download_queue")
@@ -73,7 +90,9 @@ def main() -> None:
     )
     application.add_handler(CommandHandler("start", cmd_start))
     application.add_handler(CommandHandler("help", cmd_help))
+    application.add_handler(CommandHandler("settings", cmd_settings))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    application.add_handler(CallbackQueryHandler(on_settings_callback, pattern=r"^settings:"))
     application.add_handler(InlineQueryHandler(on_inline_query))
 
     log = logging.getLogger(__name__)
