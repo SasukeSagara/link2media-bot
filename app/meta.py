@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -55,13 +56,34 @@ def _normalize_caption_text(raw: Any) -> str:
     """Сохраняет форматирование описания для Telegram caption."""
     if raw is None:
         return ""
-    text = str(raw)
+    text = html.unescape(str(raw))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("\u2028", "\n").replace("\u2029", "\n")
     # Некоторые источники смешивают реальные и литеральные переносы.
     # Нормализуем в любом случае, чтобы подпись в Telegram сохраняла абзацы.
     if "\\n" in text or "\\r" in text:
         text = text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+    if "\\u2028" in text or "\\u2029" in text:
+        text = text.replace("\\u2028", "\n").replace("\\u2029", "\n")
+    # Стабилизируем "пустые абзацы", чтобы Telegram не получал шум.
+    text = re.sub(r"\n{3,}", "\n\n", text)
     return text
+
+
+def _finalize_caption_text(text: str, *, max_len: int = 1024) -> str:
+    t = text.strip()
+    if not t:
+        return ""
+    # Частый TikTok-кейс: перед хвостом из #хэштегов нет переноса.
+    t = re.sub(r"(?<!\n)\s+(?=(?:#\w+[\s]*){2,}$)", "\n", t)
+    if len(t) <= max_len:
+        return t
+    cut = t[:max_len]
+    # Обрезаем по ближайшему разделителю, чтобы не склеивать слова/хэштеги.
+    pivot = max(cut.rfind("\n"), cut.rfind(" "))
+    if pivot >= max_len - 80:
+        cut = cut[:pivot]
+    return cut.rstrip()
 
 
 def build_video_meta(info: dict[str, Any]) -> VideoMeta:
@@ -114,10 +136,10 @@ def build_video_meta(info: dict[str, Any]) -> VideoMeta:
 
     caption: str | None = None
     if desc_raw.strip():
-        caption = desc_raw[:1024]
+        caption = _finalize_caption_text(desc_raw, max_len=1024)
     elif uploader and title_raw and not _is_generic_tiktok_title(title_raw):
-        caption = f"{uploader}\n{title_raw}"[:1024]
+        caption = _finalize_caption_text(f"{uploader}\n{title_raw}", max_len=1024)
     elif uploader:
-        caption = uploader[:1024]
+        caption = _finalize_caption_text(uploader, max_len=1024)
 
     return VideoMeta(title=title or "Видео", description=description, caption=caption)
