@@ -35,12 +35,14 @@ from app.presentation.telegram.delivery import (
     upload_video_to_cache_or_user,
     upload_video_note_to_cache_or_user,
 )
+from app.presentation.telegram.i18n import locale_label, normalize_locale_code, t
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
 
 _SETTINGS_CAPTION = "settings:toggle:caption"
 _SETTINGS_VIDEO_NOTE = "settings:toggle:video_note"
 _SETTINGS_RESET = "settings:reset"
+_SETTINGS_LANGUAGE = "settings:toggle:language"
 logger = logging.getLogger(__name__)
 
 
@@ -51,14 +53,57 @@ def _prefs_service(context: ContextTypes.DEFAULT_TYPE) -> UserPreferencesService
     return svc
 
 
-def _settings_markup() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("Оригинальный caption: переключить", callback_data=_SETTINGS_CAPTION)],
-            [InlineKeyboardButton("Video note: переключить", callback_data=_SETTINGS_VIDEO_NOTE)],
-            [InlineKeyboardButton("Сбросить в дефолт", callback_data=_SETTINGS_RESET)],
-        ]
-    )
+def _resolve_locale(
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    user_id: int,
+    telegram_language_code: str | None,
+) -> str:
+    return _prefs_service(context).resolve_locale(user_id, telegram_language_code)
+
+
+def _resolve_default_locale() -> str:
+    settings = get_settings()
+    default_locale = normalize_locale_code(settings.default_locale) or "en"
+    if default_locale in settings.supported_locales:
+        return default_locale
+    if settings.supported_locales:
+        return sorted(settings.supported_locales)[0]
+    return "en"
+
+
+def _resolve_alternate_locale(
+    *,
+    current_locale: str,
+    telegram_language_code: str | None,
+) -> str | None:
+    settings = get_settings()
+    region_locale = normalize_locale_code(telegram_language_code)
+    if region_locale and region_locale in settings.supported_locales and region_locale != current_locale:
+        return region_locale
+    default_locale = _resolve_default_locale()
+    if default_locale != current_locale:
+        return default_locale
+    return None
+
+
+def _settings_markup(locale: str, alt_locale: str | None) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(t(locale, "settings_btn_caption"), callback_data=_SETTINGS_CAPTION)],
+        [InlineKeyboardButton(t(locale, "settings_btn_video_note"), callback_data=_SETTINGS_VIDEO_NOTE)],
+    ]
+    if alt_locale:
+        alt_name, alt_flag = locale_label(alt_locale)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    t(locale, "settings_btn_switch_to", name=alt_name, flag=alt_flag),
+                    callback_data=_SETTINGS_LANGUAGE,
+                )
+            ]
+        )
+    rows.append([InlineKeyboardButton(t(locale, "settings_btn_reset"), callback_data=_SETTINGS_RESET)])
+    return InlineKeyboardMarkup(rows)
 
 
 def _state_icon(value: bool) -> str:
@@ -67,15 +112,21 @@ def _state_icon(value: bool) -> str:
 
 def _render_settings_text(
     *,
+    locale: str,
     send_original_caption: bool,
     prefer_video_note: bool,
 ) -> str:
-    return (
-        "Персональные настройки:\n\n"
-        f"- SEND_ORIGINAL_CAPTION: {_state_icon(send_original_caption)}\n"
-        f"- PREFER_VIDEO_NOTE: {_state_icon(prefer_video_note)} (inline: experimental, fallback)\n\n"
-        "Примечание: в inline бот сначала пробует режим кружка, "
-        "а при несовместимости автоматически отправляет обычное видео."
+    language_name, language_flag = locale_label(locale)
+    return "\n".join(
+        [
+            t(locale, "settings_title"),
+            "",
+            t(locale, "settings_caption_line", state=_state_icon(send_original_caption)),
+            t(locale, "settings_video_note_line", state=_state_icon(prefer_video_note)),
+            t(locale, "settings_language_line", name=language_name, flag=language_flag),
+            "",
+            t(locale, "settings_note"),
+        ]
     )
 
 
@@ -118,25 +169,21 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not msg:
         return
     uid = update.effective_user.id if update.effective_user else None
+    tg_locale = update.effective_user.language_code if update.effective_user else None
     if not is_user_allowed(uid):
-        await msg.reply_text("Доступ к боту ограничен.")
+        await msg.reply_text(t("en", "access_limited"))
         return
+    if uid is None:
+        return
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
 
     s = get_settings()
     cache_hint = ""
     if s.cache_chat_id is None:
-        cache_hint = (
-            "\n\nДля стабильного inline задайте TELEGRAM_CACHE_CHAT_ID "
-            "(канал/группа, бот — админ), иначе inline использует ваш ЛС "
-            "(нужен /start у бота)."
-        )
+        cache_hint = t(locale, "cache_hint")
     await msg.reply_text(
-        "Пришлите ссылку — скачаю видео или альбом (фото/карусель), если yt-dlp это отдаёт.\n\n"
-        "Поддерживаются сайты из yt-dlp (TikTok, Instagram*, YouTube Shorts и др.).\n"
-        "В любом чате: @%s и вставьте ссылку.\n"
-        "Альбомы в inline лучше открывать бота в личку.\n\n"
-        "*Instagram может требовать cookies — см. документацию yt-dlp."
-        % (context.bot.username or "бот",)
+        t(locale, "send_link_help")
+        % (context.bot.username or "bot",)
         + cache_hint
     )
 
@@ -150,18 +197,22 @@ async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not msg:
         return
     uid = update.effective_user.id if update.effective_user else None
+    tg_locale = update.effective_user.language_code if update.effective_user else None
     if not is_user_allowed(uid):
         await deny_message(update)
         return
     if uid is None:
         return
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+    alt_locale = _resolve_alternate_locale(current_locale=locale, telegram_language_code=tg_locale)
     prefs = _prefs_service(context).get_effective(uid)
     await msg.reply_text(
         _render_settings_text(
+            locale=locale,
             send_original_caption=prefs.send_original_caption,
             prefer_video_note=prefs.prefer_video_note,
         ),
-        reply_markup=_settings_markup(),
+        reply_markup=_settings_markup(locale, alt_locale),
     )
 
 
@@ -170,32 +221,50 @@ async def on_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if not q:
         return
     uid = q.from_user.id if q.from_user else None
+    tg_locale = q.from_user.language_code if q.from_user else None
     if not is_user_allowed(uid):
-        await q.answer("Доступ ограничен.", show_alert=True)
+        await q.answer(t("en", "access_limited"), show_alert=True)
         return
     if uid is None:
         await q.answer()
         return
     svc = _prefs_service(context)
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
     if q.data == _SETTINGS_CAPTION:
         prefs = svc.toggle_send_original_caption(uid)
-        await q.answer("SEND_ORIGINAL_CAPTION обновлён")
+        await q.answer(t(locale, "settings_updated_caption"))
     elif q.data == _SETTINGS_VIDEO_NOTE:
         prefs = svc.toggle_prefer_video_note(uid)
-        await q.answer("PREFER_VIDEO_NOTE обновлён")
+        await q.answer(t(locale, "settings_updated_video_note"))
+    elif q.data == _SETTINGS_LANGUAGE:
+        alt_locale = _resolve_alternate_locale(
+            current_locale=locale,
+            telegram_language_code=tg_locale,
+        )
+        if not alt_locale:
+            await q.answer(t(locale, "settings_no_alt_language"))
+            return
+        prefs = svc.set_language_override(uid, alt_locale)
+        locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+        switched_name, switched_flag = locale_label(locale)
+        await q.answer(t(locale, "settings_language_switched", name=switched_name, flag=switched_flag))
     elif q.data == _SETTINGS_RESET:
         prefs = svc.reset_overrides(uid)
-        await q.answer("Оверрайды сброшены")
+        locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+        await q.answer(t(locale, "settings_reset_done"))
     else:
         await q.answer()
         return
 
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+    alt_locale = _resolve_alternate_locale(current_locale=locale, telegram_language_code=tg_locale)
     await q.edit_message_text(
         _render_settings_text(
+            locale=locale,
             send_original_caption=prefs.send_original_caption,
             prefer_video_note=prefs.prefer_video_note,
         ),
-        reply_markup=_settings_markup(),
+        reply_markup=_settings_markup(locale, alt_locale),
     )
 
 
@@ -204,6 +273,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not msg or not msg.text:
         return
     uid = update.effective_user.id if update.effective_user else None
+    tg_locale = update.effective_user.language_code if update.effective_user else None
     if not is_user_allowed(uid):
         await deny_message(update)
         return
@@ -219,6 +289,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if uid is None:
         return
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
     try:
         result = await service.download(source, url, inline=False)
     except DownloadError as e:
@@ -235,14 +306,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
             if not prepared.gallery_paths:
                 await msg.reply_text(
-                    "Альбом слишком тяжёлый для лимитов Telegram или пустой. "
-                    "Попробуйте другую ссылку."
+                    t(locale, "gallery_too_heavy")
                 )
                 return
             await send_gallery_to_message(
                 msg,
                 list(prepared.gallery_paths),
                 caption=prepared.caption,
+                locale=locale,
             )
         finally:
             service.cleanup_result(result)
@@ -250,7 +321,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     path = prepared.video_path
     if not path:
-        await msg.reply_text("Не удалось скачать видео. Проверьте ссылку или попробуйте позже.")
+        await msg.reply_text(t(locale, "download_failed"))
         return
     try:
         service.validate_video_size(path)
@@ -265,8 +336,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             except TelegramError:
                 logger.info("video_note fallback: Telegram rejected format for %s", path.name)
                 await msg.reply_text(
-                    "Не удалось отправить как video note (обычно нужен квадратный mp4), "
-                    "отправляю обычным видео."
+                    t(locale, "video_note_fallback")
                 )
                 with path.open("rb") as f:
                     await msg.reply_video(
@@ -290,7 +360,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if sent_as_video_note and prepared.caption:
             await msg.reply_text(prepared.caption)
     except FileTooLargeError:
-        await msg.reply_text("Файл больше 50 МБ — Telegram не примет такое видео от бота.")
+        await msg.reply_text(t(locale, "file_too_large"))
     finally:
         service.cleanup_result(result)
 
@@ -300,17 +370,19 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not q:
         return
     uid = q.from_user.id if q.from_user else None
+    tg_locale = q.from_user.language_code if q.from_user else None
     if not is_user_allowed(uid):
         await deny_inline_answer(q)
         return
     if uid is None:
         return
 
+    locale = _resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
     prefs = _prefs_service(context).get_effective(uid)
     query = (q.query or "").strip()
     resolved = resolve_url_from_text(query)
     if not resolved:
-        await answer_inline_empty_query(q)
+        await answer_inline_empty_query(q, locale=locale)
         return
 
     url, source = resolved
@@ -325,19 +397,19 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             timeout_sec=get_settings().inline_timeout_sec,
         )
     except DownloadTimeoutError:
-        await answer_inline_timeout(q, url)
+        await answer_inline_timeout(q, url, locale=locale)
         return
 
     if result.kind == "gallery":
         service.cleanup_result(result)
         n = len(result.gallery_paths)
-        await answer_inline_gallery_hint(q, url, n)
+        await answer_inline_gallery_hint(q, url, n, locale=locale)
         return
 
     path = result.video_path
     meta = result.meta
     if not path:
-        await answer_inline_download_failed(q, url)
+        await answer_inline_download_failed(q, url, locale=locale)
         return
 
     cache_id = get_settings().cache_chat_id
@@ -347,7 +419,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         try:
             service.validate_video_size(path)
         except FileTooLargeError:
-            await answer_inline_video_too_large(q, url)
+            await answer_inline_video_too_large(q, url, locale=locale)
             return
 
         file_id: str | None = None
@@ -372,7 +444,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 user_id=user_id,
             )
         if file_id is None:
-            await answer_inline_unavailable(q, url)
+            await answer_inline_unavailable(q, url, locale=locale)
             return
 
         cap = meta.caption if prefs.send_original_caption else None
@@ -380,9 +452,10 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await answer_inline_cached_video(
                 q,
                 file_id=file_id,
-                title=(meta.title or "Видео"),
+                title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
                 description=meta.description,
                 caption=cap,
+                locale=locale,
             )
         except TelegramError:
             if not used_video_note_file_id:
@@ -394,14 +467,15 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 user_id=user_id,
             )
             if fallback_file_id is None:
-                await answer_inline_unavailable(q, url)
+                await answer_inline_unavailable(q, url, locale=locale)
                 return
             await answer_inline_cached_video(
                 q,
                 file_id=fallback_file_id,
-                title=(meta.title or "Видео"),
+                title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
                 description=meta.description,
                 caption=cap,
+                locale=locale,
             )
         finally:
             if prepared_inline_note_path and prepared_inline_note_path != path:

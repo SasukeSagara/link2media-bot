@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -104,6 +104,15 @@ class Settings(BaseSettings):
         min_length=1,
         validation_alias="USER_PREFS_DB_PATH",
     )
+    default_locale: str = Field(
+        default="en",
+        min_length=2,
+        validation_alias="DEFAULT_LOCALE",
+    )
+    supported_locales: Annotated[frozenset[str], NoDecode] = Field(
+        default_factory=lambda: frozenset({"en", "ru"}),
+        validation_alias="SUPPORTED_LOCALES",
+    )
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -135,6 +144,38 @@ class Settings(BaseSettings):
             except ValueError:
                 continue
         return frozenset(out) if out else None
+
+    @field_validator("default_locale", mode="before")
+    @classmethod
+    def _normalize_default_locale(cls, v: Any) -> str:
+        normalized = cls._normalize_locale_code(v)
+        return normalized or "en"
+
+    @field_validator("supported_locales", mode="before")
+    @classmethod
+    def _parse_supported_locales(cls, v: Any) -> frozenset[str]:
+        if v is None or v == "":
+            return frozenset({"en", "ru"})
+        if isinstance(v, frozenset):
+            return v if v else frozenset({"en", "ru"})
+        if isinstance(v, (set, list, tuple)):
+            parts = [str(x) for x in v]
+        else:
+            parts = str(v).replace(";", ",").split(",")
+        out: set[str] = set()
+        for part in parts:
+            normalized = cls._normalize_locale_code(part)
+            if normalized:
+                out.add(normalized)
+        return frozenset(out) if out else frozenset({"en", "ru"})
+
+    @staticmethod
+    def _normalize_locale_code(v: Any) -> str:
+        s = str(v).strip().lower()
+        if not s:
+            return ""
+        s = s.replace("_", "-")
+        return s.split("-", 1)[0]
 
 
 @lru_cache

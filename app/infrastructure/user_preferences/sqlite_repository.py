@@ -18,7 +18,7 @@ class SQLiteUserPreferencesRepository:
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT user_id, send_original_caption, prefer_video_note
+                SELECT user_id, send_original_caption, prefer_video_note, language_code
                 FROM user_preferences
                 WHERE user_id = ?
                 """,
@@ -30,23 +30,26 @@ class SQLiteUserPreferencesRepository:
             user_id=int(row[0]),
             send_original_caption=self._to_bool_or_none(row[1]),
             prefer_video_note=self._to_bool_or_none(row[2]),
+            language_code=self._to_text_or_none(row[3]),
         )
 
     def upsert(self, prefs: UserPreferences) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO user_preferences (user_id, send_original_caption, prefer_video_note)
-                VALUES (?, ?, ?)
+                INSERT INTO user_preferences (user_id, send_original_caption, prefer_video_note, language_code)
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     send_original_caption = excluded.send_original_caption,
                     prefer_video_note = excluded.prefer_video_note,
+                    language_code = excluded.language_code,
                     updated_at = CURRENT_TIMESTAMP
                 """,
                 (
                     prefs.user_id,
                     self._to_db_bool(prefs.send_original_caption),
                     self._to_db_bool(prefs.prefer_video_note),
+                    self._to_db_text(prefs.language_code),
                 ),
             )
 
@@ -71,10 +74,20 @@ class SQLiteUserPreferencesRepository:
                     user_id INTEGER PRIMARY KEY,
                     send_original_caption INTEGER NULL,
                     prefer_video_note INTEGER NULL,
+                    language_code TEXT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            self._ensure_column(conn, "language_code", "TEXT NULL")
+
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, name: str, definition: str) -> None:
+        cols = conn.execute("PRAGMA table_info(user_preferences)").fetchall()
+        existing = {str(c[1]) for c in cols}
+        if name in existing:
+            return
+        conn.execute(f"ALTER TABLE user_preferences ADD COLUMN {name} {definition}")
 
     @staticmethod
     def _to_db_bool(v: bool | None) -> int | None:
@@ -87,3 +100,17 @@ class SQLiteUserPreferencesRepository:
         if v is None:
             return None
         return bool(int(v))
+
+    @staticmethod
+    def _to_db_text(v: str | None) -> str | None:
+        if v is None:
+            return None
+        out = str(v).strip()
+        return out or None
+
+    @staticmethod
+    def _to_text_or_none(v: object) -> str | None:
+        if v is None:
+            return None
+        out = str(v).strip()
+        return out or None

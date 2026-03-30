@@ -17,6 +17,7 @@ from telegram import (
 from telegram.error import Forbidden, TelegramError
 
 from app.config import get_settings
+from app.presentation.telegram.i18n import t
 
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
@@ -27,12 +28,10 @@ def _is_video_file(path: Path) -> bool:
 
 
 async def send_gallery_to_message(
-    msg, paths: list[Path], *, caption: str | None
+    msg, paths: list[Path], *, caption: str | None, locale: str
 ) -> None:
     if not paths:
-        await msg.reply_text(
-            "Не удалось подготовить файлы для Telegram (размер или формат)."
-        )
+        await msg.reply_text(t(locale, "delivery_gallery_prepare_failed"))
         return
 
     caption_used = False
@@ -78,13 +77,13 @@ async def send_gallery_to_message(
                     pass
 
 
-async def answer_inline_timeout(query, url: str) -> None:
+async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Не успели за отведённое время",
-                description="Откройте бота и пришлите ссылку в личку",
+                title=t(locale, "inline_timeout_title"),
+                description=t(locale, "inline_timeout_desc"),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],
@@ -93,13 +92,13 @@ async def answer_inline_timeout(query, url: str) -> None:
     )
 
 
-async def answer_inline_gallery_hint(query, url: str, count: int) -> None:
+async def answer_inline_gallery_hint(query, url: str, count: int, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title=f"Альбом ({count} файлов)",
-                description="Откройте бота в личку — в inline альбомы не отправляются",
+                title=t(locale, "inline_gallery_title", count=count),
+                description=t(locale, "inline_gallery_desc"),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],
@@ -108,13 +107,13 @@ async def answer_inline_gallery_hint(query, url: str, count: int) -> None:
     )
 
 
-async def answer_inline_unavailable(query, url: str) -> None:
+async def answer_inline_unavailable(query, url: str, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Inline недоступен",
-                description="Нажмите /start в боте или задайте TELEGRAM_CACHE_CHAT_ID",
+                title=t(locale, "inline_unavailable_title"),
+                description=t(locale, "inline_unavailable_desc"),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],
@@ -123,13 +122,13 @@ async def answer_inline_unavailable(query, url: str) -> None:
     )
 
 
-async def answer_inline_video_too_large(query, url: str) -> None:
+async def answer_inline_video_too_large(query, url: str, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Видео больше 50 МБ",
-                description="Telegram не примет такой файл",
+                title=t(locale, "inline_too_large_title"),
+                description=t(locale, "inline_too_large_desc"),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],
@@ -138,13 +137,13 @@ async def answer_inline_video_too_large(query, url: str) -> None:
     )
 
 
-async def answer_inline_download_failed(query, url: str) -> None:
+async def answer_inline_download_failed(query, url: str, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Не удалось скачать видео",
-                description="Попробуйте ссылку в личку боту",
+                title=t(locale, "inline_download_failed_title"),
+                description=t(locale, "inline_download_failed_desc"),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],
@@ -153,15 +152,15 @@ async def answer_inline_download_failed(query, url: str) -> None:
     )
 
 
-async def answer_inline_empty_query(query) -> None:
+async def answer_inline_empty_query(query, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Вставьте ссылку на видео",
-                description="TikTok, Instagram, YouTube…",
+                title=t(locale, "inline_empty_query_title"),
+                description=t(locale, "inline_empty_query_desc"),
                 input_message_content=InputTextMessageContent(
-                    message_text="Нужна ссылка на видео (см. поддерживаемые сайты yt-dlp)."
+                    message_text=t(locale, "inline_empty_query_text")
                 ),
             )
         ],
@@ -171,7 +170,13 @@ async def answer_inline_empty_query(query) -> None:
 
 
 async def answer_inline_cached_video(
-    query, file_id: str, title: str, description: str | None, caption: str | None
+    query,
+    file_id: str,
+    title: str,
+    description: str | None,
+    caption: str | None,
+    *,
+    locale: str,
 ) -> None:
     await query.answer(
         [

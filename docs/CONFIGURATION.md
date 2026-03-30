@@ -26,18 +26,27 @@
 - `SEND_ORIGINAL_CAPTION` — отправлять оригинальное описание.
 - `PREFER_VIDEO_NOTE` — предпочитать отправку в формате video note (обычные сообщения).
 - `USER_PREFS_DB_PATH` — путь к SQLite БД пользовательских оверрайдов.
+- `DEFAULT_LOCALE` — дефолтная локаль интерфейса бота (например, `en`).
+- `SUPPORTED_LOCALES` — поддерживаемые локали (CSV, например `en,ru,de`).
 
 ## Персональные настройки через `/settings`
 
 Пользователь может управлять частью опций через интерфейс бота:
 
 - `SEND_ORIGINAL_CAPTION` (персональный toggle);
-- `PREFER_VIDEO_NOTE` (персональный toggle).
+- `PREFER_VIDEO_NOTE` (персональный toggle);
+- `INTERFACE_LANGUAGE` (персональный выбор языка интерфейса).
 
 Приоритет значений:
 
 - если для пользователя задан override, используется он;
-- если override отсутствует (`NULL`), используется глобальный env default.
+- если override отсутствует (`NULL`), используется `language_code` из Telegram (best effort);
+- если Telegram-локаль не поддерживается, используется глобальный `DEFAULT_LOCALE`.
+
+## Локали и нормализация
+
+- Коды локалей нормализуются к базовому языку: `ru-RU`/`ru_RU` -> `ru`.
+- Если `DEFAULT_LOCALE` не входит в `SUPPORTED_LOCALES`, используется первая локаль из `SUPPORTED_LOCALES`.
 
 ## Практика для production
 

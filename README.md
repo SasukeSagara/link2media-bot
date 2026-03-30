@@ -61,6 +61,8 @@ docker compose up -d --build
 - `SEND_ORIGINAL_CAPTION`
 - `PREFER_VIDEO_NOTE`
 - `USER_PREFS_DB_PATH`
+- `DEFAULT_LOCALE`
+- `SUPPORTED_LOCALES`
 
 Смотрите пример: [`env.example`](env.example)
 
@@ -69,9 +71,10 @@ docker compose up -d --build
 Команда `/settings` открывает меню персональных оверрайдов пользователя:
 
 - `SEND_ORIGINAL_CAPTION` — включить/выключить отправку оригинального описания;
-- `PREFER_VIDEO_NOTE` — предпочитать отправку как video note в обычном чате.
+- `PREFER_VIDEO_NOTE` — предпочитать отправку как video note в обычном чате;
+- `INTERFACE_LANGUAGE` — переключить язык интерфейса бота.
 
-Приоритет настроек: `user override > env default`.
+Приоритет локали: `user override > telegram language_code > env default`.
 
 ## Документация
 
