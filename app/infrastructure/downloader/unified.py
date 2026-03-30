@@ -37,17 +37,13 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         paths = [p for p in paths if p.exists()]
         if paths:
             return DownloadResult.gallery(paths, meta)
-        logger.warning("TikTok photo fallback не дал файлов, прекращаем без video-fallback")
-        return DownloadResult.video(None, meta_fb)
+        logger.warning(
+            "TikTok photo HTML-fallback не дал файлов, пробуем yt-dlp и остальную логику"
+        )
 
     try:
         info = extract_info(normalized_url)
     except Exception:
-        if is_tt_photo:
-            paths, meta = download_tiktok_photo_page(normalized_url, out_dir)
-            paths = [p for p in paths if p.exists()]
-            if paths:
-                return DownloadResult.gallery(paths, meta)
         logger.exception("yt-dlp: extract_info не удался")
         return DownloadResult.video(None, meta_fb)
 
