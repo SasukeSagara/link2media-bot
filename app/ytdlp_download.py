@@ -48,10 +48,6 @@ YDL_DOWNLOAD_INLINE: dict[str, Any] = {
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
-_TT_PHOTO_RE = re.compile(
-    r"^https?://(?:www\.|m\.)?tiktok\.com/@[^/]+/photo/\d+/?",
-    re.IGNORECASE,
-)
 _TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
 
 
@@ -103,7 +99,14 @@ def _normalize_input_url(url: str) -> str:
 
 
 def _is_tiktok_photo_url(url: str) -> bool:
-    return bool(_TT_PHOTO_RE.match(url.strip()))
+    try:
+        p = urlparse(url.strip())
+    except Exception:
+        return False
+    host = (p.netloc or "").lower()
+    if "tiktok.com" not in host:
+        return False
+    return bool(_TT_PHOTO_PATH_RE.match((p.path or "").rstrip("/")))
 
 
 def _tiktok_photo_to_video_url(url: str) -> str | None:
