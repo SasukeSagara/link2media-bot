@@ -47,7 +47,6 @@ YDL_DOWNLOAD_INLINE: dict[str, Any] = {
 # Лимиты Telegram Bot API (ориентиры)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
-_MIN_VALID_VIDEO_BYTES = 64 * 1024
 
 _TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
 
@@ -131,21 +130,6 @@ def _is_tiktok_photo_url(url: str) -> bool:
     if "tiktok.com" not in host:
         return False
     return bool(_TT_PHOTO_PATH_RE.match((p.path or "").rstrip("/")))
-
-
-def _tiktok_photo_to_video_url(url: str) -> str | None:
-    try:
-        p = urlparse(url.strip())
-    except Exception:
-        return None
-    if "tiktok.com" not in (p.netloc or "").lower():
-        return None
-    m = _TT_PHOTO_PATH_RE.match(p.path or "")
-    if not m:
-        return None
-    user = m.group("user")
-    post_id = m.group("id")
-    return f"{p.scheme or 'https'}://www.tiktok.com/@{user}/video/{post_id}"
 
 
 def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
@@ -334,21 +318,6 @@ def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vi
     return paths, meta
 
 
-def _is_valid_video_fallback(path: Path | None, meta: VideoMeta) -> bool:
-    if not path or not path.exists():
-        return False
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return False
-    if size < _MIN_VALID_VIDEO_BYTES:
-        return False
-    # Для подозрительных tiny-видео без описания считаем fallback невалидным.
-    if not (meta.title or "").strip() and not (meta.description or "").strip():
-        return False
-    return True
-
-
 def _download_image_formats(
     info: dict[str, Any],
     out_dir: Path,
@@ -483,14 +452,9 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         paths = [p for p in paths if p.exists()]
         if paths:
             return DownloadResult.gallery(paths, meta)
-        logger.warning("TikTok photo fallback до yt-dlp не дал файлов, пробуем /video/{id}")
-        video_alt_url = _tiktok_photo_to_video_url(normalized_url)
-        if video_alt_url:
-            path, meta_v = _download_single_video_file(video_alt_url, out_dir, inline=inline)
-            if _is_valid_video_fallback(path, meta_v):
-                return DownloadResult.video(path, meta_v)
-            logger.warning("TikTok /video fallback дал невалидный файл, пропускаем")
-        # Не вызываем extract_info повторно для /photo/: он стабильно падает Unsupported URL.
+        logger.warning("TikTok photo fallback не дал файлов, прекращаем без video-fallback")
+        # Для photo-постов не отправляем суррогатное видео (/video/{id}),
+        # т.к. часто это пустой/чёрный ролик.
         return DownloadResult.video(None, meta_fb)
 
     try:
