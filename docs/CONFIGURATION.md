@@ -1,0 +1,33 @@
+# Конфигурация
+
+Приложение использует `pydantic-settings` и читает:
+
+- переменные окружения;
+- `.env` в корне проекта (если есть).
+
+Переменные окружения имеют приоритет над `.env`.
+
+## Основные параметры
+
+- `BOT_TOKEN` — токен Telegram бота.
+- `LOG_LEVEL` — уровень логирования (`INFO`, `DEBUG`, ...).
+- `TELEGRAM_CACHE_CHAT_ID` — чат для кэширования inline `file_id`.
+- `INLINE_TIMEOUT_SEC` — таймаут inline-сценария.
+- `DOWNLOAD_WORKERS` — число воркеров очереди.
+- `MAX_QUEUE_SIZE` — максимальный размер очереди.
+- `QUEUE_SHUTDOWN_TIMEOUT_SEC` — ожидание drain очереди при shutdown.
+- `MAX_VIDEO_BYTES` — лимит видео для отправки.
+- `MAX_PHOTO_BYTES` — лимит фото для галереи.
+- `TELEGRAM_ALBUM_MAX` — размер чанка медиа-группы (2..10).
+- `NETWORK_RETRY_ATTEMPTS` — число retry сетевых операций.
+- `NETWORK_RETRY_BASE_DELAY_SEC` — базовая задержка retry.
+- `TEMP_DIR_PREFIX` — префикс временных директорий задач.
+- `ALLOWED_USER_IDS` — whitelist пользователей (через запятую).
+- `SEND_ORIGINAL_CAPTION` — отправлять оригинальное описание.
+
+## Практика для production
+
+- Не храните `BOT_TOKEN` в репозитории.
+- Используйте отдельный cache chat для стабильного inline.
+- Для публичного инстанса ограничивайте доступ через `ALLOWED_USER_IDS`.
+- Подбирайте `DOWNLOAD_WORKERS` и `MAX_QUEUE_SIZE` по метрикам нагрузки.
