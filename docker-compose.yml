@@ -7,12 +7,26 @@ services:
     restart: unless-stopped
     # Переменные подставляются из .env рядом с compose (docker compose подхватывает сам)
     environment:
+      INSTALL_FFMPEG: ${INSTALL_FFMPEG:-true}
       BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN in .env or export in shell}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TELEGRAM_CACHE_CHAT_ID: ${TELEGRAM_CACHE_CHAT_ID:-}
       INLINE_TIMEOUT_SEC: ${INLINE_TIMEOUT_SEC:-9}
       DOWNLOAD_WORKERS: ${DOWNLOAD_WORKERS:-2}
+      MAX_QUEUE_SIZE: ${MAX_QUEUE_SIZE:-100}
+      QUEUE_SHUTDOWN_TIMEOUT_SEC: ${QUEUE_SHUTDOWN_TIMEOUT_SEC:-10}
+      MAX_VIDEO_BYTES: ${MAX_VIDEO_BYTES:-52428800}
+      MAX_PHOTO_BYTES: ${MAX_PHOTO_BYTES:-10485760}
+      TELEGRAM_ALBUM_MAX: ${TELEGRAM_ALBUM_MAX:-10}
+      NETWORK_RETRY_ATTEMPTS: ${NETWORK_RETRY_ATTEMPTS:-3}
+      NETWORK_RETRY_BASE_DELAY_SEC: ${NETWORK_RETRY_BASE_DELAY_SEC:-0.5}
+      TEMP_DIR_PREFIX: ${TEMP_DIR_PREFIX:-ttd_job_}
       ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
       SEND_ORIGINAL_CAPTION: ${SEND_ORIGINAL_CAPTION:-true}
       PREFER_VIDEO_NOTE: ${PREFER_VIDEO_NOTE:-false}
-      USER_PREFS_DB_PATH: ${USER_PREFS_DB_PATH:-data/user_prefs.sqlite3}
+      USER_PREFS_DB_PATH: ${USER_PREFS_DB_PATH:-/data/user_prefs.sqlite3}
+    volumes:
+      - user_prefs_data:/data
+
+volumes:
+  user_prefs_data:
