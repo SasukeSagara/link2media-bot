@@ -24,6 +24,7 @@
 - `TEMP_DIR_PREFIX` — префикс временных директорий задач.
 - `ALLOWED_USER_IDS` — whitelist пользователей (через запятую).
 - `SEND_ORIGINAL_CAPTION` — отправлять оригинальное описание.
+- `SEND_ORIGINAL_LINK` — добавлять кликабельную ссылку на оригинал в caption (работает вместе с `SEND_ORIGINAL_CAPTION`).
 - `PREFER_VIDEO_NOTE` — предпочитать отправку в формате video note (обычные сообщения).
 - `USER_PREFS_DB_PATH` — путь к SQLite БД пользовательских оверрайдов.
 - `DEFAULT_LOCALE` — дефолтная локаль интерфейса бота (например, `en`).

@@ -35,6 +35,7 @@ from app.presentation.telegram.delivery import (
     upload_video_to_cache_or_user,
     upload_video_note_to_cache_or_user,
 )
+from app.presentation.telegram.caption import build_caption_payload
 from app.presentation.telegram.i18n import locale_label, normalize_locale_code, t
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
@@ -297,9 +298,16 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     prefs = _prefs_service(context).get_effective(uid)
+    s = get_settings()
     prepared = service.prepare_message_result(
         result,
         send_original_caption=prefs.send_original_caption,
+    )
+    caption_payload = build_caption_payload(
+        base_caption=prepared.caption,
+        include_original_link=prefs.send_original_caption and s.send_original_link,
+        original_url=url,
+        link_text=t(locale, "original_link_text"),
     )
 
     if prepared.kind == "gallery":
@@ -312,7 +320,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await send_gallery_to_message(
                 msg,
                 list(prepared.gallery_paths),
-                caption=prepared.caption,
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
                 locale=locale,
             )
         finally:
@@ -342,7 +351,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                     await msg.reply_video(
                         video=f,
                         supports_streaming=True,
-                        caption=prepared.caption,
+                        caption=caption_payload.text,
+                        caption_entities=caption_payload.entities,
                     )
             finally:
                 if video_note_path and video_note_path != path:
@@ -355,10 +365,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await msg.reply_video(
                     video=f,
                     supports_streaming=True,
-                    caption=prepared.caption,
+                    caption=caption_payload.text,
+                    caption_entities=caption_payload.entities,
                 )
-        if sent_as_video_note and prepared.caption:
-            await msg.reply_text(prepared.caption)
+        if sent_as_video_note and caption_payload.text:
+            await msg.reply_text(
+                caption_payload.text,
+                entities=caption_payload.entities,
+            )
     except FileTooLargeError:
         await msg.reply_text(t(locale, "file_too_large"))
     finally:
@@ -447,14 +461,21 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await answer_inline_unavailable(q, url, locale=locale)
             return
 
-        cap = meta.caption if prefs.send_original_caption else None
+        s = get_settings()
+        caption_payload = build_caption_payload(
+            base_caption=(meta.caption if prefs.send_original_caption else None),
+            include_original_link=prefs.send_original_caption and s.send_original_link,
+            original_url=url,
+            link_text=t(locale, "original_link_text"),
+        )
         try:
             await answer_inline_cached_video(
                 q,
                 file_id=file_id,
                 title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
                 description=meta.description,
-                caption=cap,
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
                 locale=locale,
             )
         except TelegramError:
@@ -474,7 +495,8 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 file_id=fallback_file_id,
                 title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
                 description=meta.description,
-                caption=cap,
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
                 locale=locale,
             )
         finally:

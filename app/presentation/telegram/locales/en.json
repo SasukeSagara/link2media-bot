@@ -37,6 +37,7 @@
     "inline_empty_query_title": "Paste a video link",
     "inline_empty_query_desc": "TikTok, Instagram, YouTube…",
     "inline_empty_query_text": "Need a video link (see yt-dlp supported sites).",
-    "inline_cached_video_title_fallback": "Video"
+    "inline_cached_video_title_fallback": "Video",
+    "original_link_text": "Open original"
   }
 }

@@ -13,6 +13,7 @@ from telegram import (
     InputMediaPhoto,
     InputMediaVideo,
     InputTextMessageContent,
+    MessageEntity,
 )
 from telegram.error import Forbidden, TelegramError
 
@@ -28,13 +29,19 @@ def _is_video_file(path: Path) -> bool:
 
 
 async def send_gallery_to_message(
-    msg, paths: list[Path], *, caption: str | None, locale: str
+    msg,
+    paths: list[Path],
+    *,
+    caption: str | None,
+    caption_entities: tuple[MessageEntity, ...] = (),
+    locale: str,
 ) -> None:
     if not paths:
         await msg.reply_text(t(locale, "delivery_gallery_prepare_failed"))
         return
 
     caption_used = False
+    caption_entities_used = False
 
     def _take_caption() -> str | None:
         nonlocal caption_used
@@ -42,6 +49,13 @@ async def send_gallery_to_message(
             return None
         caption_used = True
         return caption
+
+    def _take_caption_entities() -> tuple[MessageEntity, ...]:
+        nonlocal caption_entities_used
+        if not caption_entities or caption_entities_used:
+            return ()
+        caption_entities_used = True
+        return caption_entities
 
     album_max = get_settings().telegram_album_max
     for i in range(0, len(paths), album_max):
@@ -51,10 +65,19 @@ async def send_gallery_to_message(
             cap = _take_caption()
             if _is_video_file(p):
                 with p.open("rb") as f:
-                    await msg.reply_video(video=f, caption=cap, supports_streaming=True)
+                    await msg.reply_video(
+                        video=f,
+                        caption=cap,
+                        caption_entities=_take_caption_entities(),
+                        supports_streaming=True,
+                    )
             else:
                 with p.open("rb") as f:
-                    await msg.reply_photo(photo=f, caption=cap)
+                    await msg.reply_photo(
+                        photo=f,
+                        caption=cap,
+                        caption_entities=_take_caption_entities(),
+                    )
             continue
 
         media: list[Any] = []
@@ -62,12 +85,25 @@ async def send_gallery_to_message(
         try:
             for j, p in enumerate(chunk):
                 cap_j = _take_caption() if j == 0 else None
+                cap_entities_j = _take_caption_entities() if j == 0 else ()
                 fh = p.open("rb")
                 files_to_close.append(fh)
                 if _is_video_file(p):
-                    media.append(InputMediaVideo(media=fh, caption=cap_j))
+                    media.append(
+                        InputMediaVideo(
+                            media=fh,
+                            caption=cap_j,
+                            caption_entities=cap_entities_j,
+                        )
+                    )
                 else:
-                    media.append(InputMediaPhoto(media=fh, caption=cap_j))
+                    media.append(
+                        InputMediaPhoto(
+                            media=fh,
+                            caption=cap_j,
+                            caption_entities=cap_entities_j,
+                        )
+                    )
             await msg.reply_media_group(media=media)
         finally:
             for fh in files_to_close:
@@ -175,6 +211,7 @@ async def answer_inline_cached_video(
     title: str,
     description: str | None,
     caption: str | None,
+    caption_entities: tuple[MessageEntity, ...] = (),
     *,
     locale: str,
 ) -> None:
@@ -186,6 +223,7 @@ async def answer_inline_cached_video(
                 title=title[:120],
                 description=description,
                 caption=caption,
+                caption_entities=caption_entities,
             )
         ],
         cache_time=0,

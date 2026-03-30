@@ -95,6 +95,10 @@ class Settings(BaseSettings):
         default=False,
         validation_alias="SEND_ORIGINAL_CAPTION",
     )
+    send_original_link: bool = Field(
+        default=False,
+        validation_alias="SEND_ORIGINAL_LINK",
+    )
     prefer_video_note: bool = Field(
         default=False,
         validation_alias="PREFER_VIDEO_NOTE",

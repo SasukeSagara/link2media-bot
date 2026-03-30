@@ -37,6 +37,7 @@
     "inline_empty_query_title": "Вставьте ссылку на видео",
     "inline_empty_query_desc": "TikTok, Instagram, YouTube…",
     "inline_empty_query_text": "Нужна ссылка на видео (см. поддерживаемые сайты yt-dlp).",
-    "inline_cached_video_title_fallback": "Видео"
+    "inline_cached_video_title_fallback": "Видео",
+    "original_link_text": "Перейти к оригиналу"
   }
 }

@@ -79,6 +79,7 @@ docker compose up -d --build
 | `MAX_VIDEO_BYTES` | Нет | `52428800` | Лимит видео для отправки |
 | `MAX_PHOTO_BYTES` | Нет | `10485760` | Лимит фото для галереи |
 | `SEND_ORIGINAL_CAPTION` | Нет | `false` | Дефолт отправки оригинального caption |
+| `SEND_ORIGINAL_LINK` | Нет | `false` | Добавлять текст-ссылку на оригинал в caption (при включенном `SEND_ORIGINAL_CAPTION`) |
 | `PREFER_VIDEO_NOTE` | Нет | `false` | Дефолт предпочтения video note |
 | `DEFAULT_LOCALE` | Нет | `en` | Дефолтная локаль интерфейса |
 | `SUPPORTED_LOCALES` | Нет | `en,ru` | Поддерживаемые локали |
