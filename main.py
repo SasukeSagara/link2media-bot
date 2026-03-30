@@ -40,14 +40,17 @@ def main() -> None:
     _setup_logging(settings.log_level)
 
     async def post_init(app: Application) -> None:
-        q = DownloadQueue(worker_count=settings.download_workers)
+        q = DownloadQueue(
+            worker_count=settings.download_workers,
+            max_queue_size=settings.max_queue_size,
+        )
         await q.start()
         app.bot_data["download_queue"] = q
 
     async def post_shutdown(app: Application) -> None:
         q = app.bot_data.get("download_queue")
         if isinstance(q, DownloadQueue):
-            await q.stop()
+            await q.stop(drain_timeout_sec=settings.queue_shutdown_timeout_sec)
 
     application = (
         Application.builder()

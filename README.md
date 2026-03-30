@@ -27,8 +27,10 @@ Telegram-бот для скачивания медиа по ссылке: **ви
 | `TELEGRAM_CACHE_CHAT_ID` | нет | ID канала/супергруппы (бот — админ): стабильный inline без `/start` у каждого пользователя |
 | `INLINE_TIMEOUT_SEC` | нет | Таймаут на скачивание для inline (сек), по умолчанию `9` (~лимит ответа Telegram ~10 с) |
 | `DOWNLOAD_WORKERS` | нет | Число параллельных воркеров очереди, по умолчанию `2` |
+| `MAX_QUEUE_SIZE` | нет | Максимум задач в очереди, по умолчанию `100` |
+| `QUEUE_SHUTDOWN_TIMEOUT_SEC` | нет | Сколько ждать drain очереди при остановке, по умолчанию `10` |
 | `ALLOWED_USER_IDS` | нет | Список user id через запятую; пусто — доступ у всех |
-| `SEND_ORIGINAL_CAPTION` | нет | `true`/`false` — подпись из метаданных к видео/первому медиа альбома, по умолчанию `true` |
+| `SEND_ORIGINAL_CAPTION` | нет | `true`/`false` — подпись из метаданных к видео/первому медиа альбома, по умолчанию `false` |
 
 Скопируйте `env.example` в `.env` и заполните значения. В Docker переменные из `.env` рядом с `docker compose` подставляются в контейнер.
 
@@ -59,8 +61,10 @@ docker compose up -d --build
 
 - `main.py` — точка входа, polling, инициализация очереди.
 - `app/config.py` — настройки (pydantic-settings).
-- `app/handlers.py` — команды, сообщения, inline.
-- `app/ytdlp_download.py` — логика yt-dlp (видео / плейлист / картинки).
+- `app/handlers.py` — Telegram transport (команды, сообщения, inline).
+- `app/application/` — service-оркестрация и типизированные ошибки.
+- `app/ytdlp_download.py` — фасад скачивания (делегирует в infra).
+- `app/infrastructure/downloader/` — yt-dlp client и TikTok photo fallback.
 - `app/sources/` — TikTok и generic URL, реестр приоритетов.
 - `app/queue.py` — очередь загрузок.
 

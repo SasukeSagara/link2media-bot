@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +21,13 @@ from telegram.error import Forbidden, TelegramError
 from telegram.ext import ContextTypes
 
 from app.access import deny_inline_answer, deny_message, is_user_allowed
+from app.application.download_service import DownloadService
+from app.application.errors import (
+    DownloadTimeoutError,
+    FileTooLargeError,
+    map_download_error_to_message,
+)
 from app.config import get_settings
-from app.download_result import DownloadResult
 from app.queue import DownloadQueue
 from app.sources.registry import resolve_url_from_text
 from app.ytdlp_download import MAX_PHOTO_BYTES, MAX_VIDEO_BYTES
@@ -38,29 +42,6 @@ _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
 
 def _is_video_file(p: Path) -> bool:
     return p.suffix.lower() in _VIDEO_SUFFIX
-
-
-def _filter_gallery_paths(paths: list[Path]) -> list[Path]:
-    good: list[Path] = []
-    for p in paths:
-        if not p.is_file():
-            continue
-        sz = p.stat().st_size
-        if _is_video_file(p):
-            if sz <= MAX_VIDEO_BYTES:
-                good.append(p)
-        else:
-            if sz <= MAX_PHOTO_BYTES:
-                good.append(p)
-    return good
-
-
-def _unlink_paths(paths: tuple[Path, ...] | list[Path]) -> None:
-    for p in paths:
-        try:
-            p.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 async def _send_gallery_to_message(
@@ -160,53 +141,53 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await msg.chat.send_action(ChatAction.UPLOAD_DOCUMENT)
     dq: DownloadQueue = context.bot_data["download_queue"]
+    service = DownloadService(dq)
 
     try:
-        result: DownloadResult = await dq.submit(partial(source.download, url, inline=False))
-    except Exception:
-        logger.exception("очередь: ошибка загрузки")
-        await msg.reply_text("Ошибка при загрузке. Попробуйте позже.")
+        result = await service.download(source, url, inline=False)
+    except Exception as e:
+        await msg.reply_text(map_download_error_to_message(e))
         return
 
     s = get_settings()
-    cap = result.meta.caption if s.send_original_caption else None
+    prepared = service.prepare_message_result(
+        result,
+        send_original_caption=s.send_original_caption,
+    )
 
-    if result.kind == "gallery":
-        paths = _filter_gallery_paths(list(result.gallery_paths))
+    if prepared.kind == "gallery":
         try:
-            if not paths:
+            if not prepared.gallery_paths:
                 await msg.reply_text(
                     "Альбом слишком тяжёлый для лимитов Telegram или пустой. "
                     "Попробуйте другую ссылку."
                 )
                 return
-            await _send_gallery_to_message(msg, paths, caption=cap)
+            await _send_gallery_to_message(
+                msg,
+                list(prepared.gallery_paths),
+                caption=prepared.caption,
+            )
         finally:
-            _unlink_paths(result.gallery_paths)
+            service.cleanup_result(result)
         return
 
-    path = result.video_path
+    path = prepared.video_path
     if not path:
         await msg.reply_text("Не удалось скачать видео. Проверьте ссылку или попробуйте позже.")
         return
     try:
-        size = path.stat().st_size
-        if size > MAX_VIDEO_BYTES:
-            await msg.reply_text(
-                "Файл больше 50 МБ — Telegram не примет такое видео от бота."
-            )
-            return
+        service.validate_video_size(path)
         with path.open("rb") as f:
             await msg.reply_video(
                 video=f,
                 supports_streaming=True,
-                caption=cap,
+                caption=prepared.caption,
             )
+    except FileTooLargeError:
+        await msg.reply_text("Файл больше 50 МБ — Telegram не примет такое видео от бота.")
     finally:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        service.cleanup_result(result)
 
 
 async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -240,13 +221,16 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     url, source = resolved
     dq: DownloadQueue = context.bot_data["download_queue"]
-
-    async def _job() -> DownloadResult:
-        return await dq.submit(partial(source.download, url, inline=True))
+    service = DownloadService(dq)
 
     try:
-        result = await asyncio.wait_for(_job(), timeout=s.inline_timeout_sec)
-    except asyncio.TimeoutError:
+        result = await service.download_with_timeout(
+            source,
+            url,
+            inline=True,
+            timeout_sec=s.inline_timeout_sec,
+        )
+    except DownloadTimeoutError:
         await q.answer(
             [
                 InlineQueryResultArticle(
@@ -262,7 +246,7 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     if result.kind == "gallery":
-        _unlink_paths(result.gallery_paths)
+        service.cleanup_result(result)
         n = len(result.gallery_paths)
         await q.answer(
             [
@@ -299,7 +283,9 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user_id = q.from_user.id
 
     try:
-        if path.stat().st_size > MAX_VIDEO_BYTES:
+        try:
+            service.validate_video_size(path)
+        except FileTooLargeError:
             await q.answer(
                 [
                     InlineQueryResultArticle(
@@ -386,7 +372,4 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             is_personal=True,
         )
     finally:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        service.cleanup_result(result)

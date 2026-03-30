@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     download_workers: int = Field(
         default=2, ge=1, le=32, validation_alias="DOWNLOAD_WORKERS"
     )
+    max_queue_size: int = Field(
+        default=100,
+        ge=1,
+        le=5000,
+        validation_alias="MAX_QUEUE_SIZE",
+    )
+    queue_shutdown_timeout_sec: float = Field(
+        default=10.0,
+        ge=1.0,
+        le=120.0,
+        validation_alias="QUEUE_SHUTDOWN_TIMEOUT_SEC",
+    )
     allowed_user_ids: frozenset[int] | None = Field(
         default=None,
         description="Пусто — все пользователи; иначе только перечисленные id",
