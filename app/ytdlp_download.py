@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlunparse
 
 import yt_dlp
 
@@ -218,7 +218,7 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
 def _extract_tiktok_oembed(url: str, headers: dict[str, str]) -> tuple[str | None, str | None]:
     """Пробует достать thumbnail/title через публичный oEmbed."""
     try:
-        oembed_url = "https://www.tiktok.com/oembed?url=" + urlencode({"": url})[1:]
+        oembed_url = "https://www.tiktok.com/oembed?url=" + quote_plus(url)
         req = urllib.request.Request(oembed_url, headers=headers)
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
@@ -411,6 +411,15 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     meta_fb = VideoMeta.fallback()
     normalized_url = _normalize_input_url(url)
+
+    # Для /photo/ сначала пытаемся прямой fallback без yt-dlp:
+    # этот формат часто не поддерживается extract_info и роняет весь сценарий.
+    if _is_tiktok_photo_url(normalized_url):
+        paths, meta = _download_tiktok_photo_page(normalized_url, out_dir)
+        paths = [p for p in paths if p.exists()]
+        if paths:
+            return DownloadResult.gallery(paths, meta)
+        logger.warning("TikTok photo fallback до yt-dlp не дал файлов, пробуем yt-dlp")
 
     try:
         with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
