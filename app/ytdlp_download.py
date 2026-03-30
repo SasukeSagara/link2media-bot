@@ -99,8 +99,12 @@ def _normalize_input_url(url: str) -> str:
 
 
 def _is_tiktok_photo_url(url: str) -> bool:
+    raw = (url or "").strip()
+    low = raw.lower()
+    if "tiktok.com" in low and "/photo/" in low:
+        return True
     try:
-        p = urlparse(url.strip())
+        p = urlparse(raw)
     except Exception:
         return False
     host = (p.netloc or "").lower()
@@ -430,10 +434,12 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     meta_fb = VideoMeta.fallback()
     normalized_url = _normalize_input_url(url)
+    is_tt_photo = _is_tiktok_photo_url(normalized_url)
 
     # Для /photo/ сначала пытаемся прямой fallback без yt-dlp:
     # этот формат часто не поддерживается extract_info и роняет весь сценарий.
-    if _is_tiktok_photo_url(normalized_url):
+    if is_tt_photo:
+        logger.warning("TikTok photo precheck: url=%s", normalized_url)
         paths, meta = _download_tiktok_photo_page(normalized_url, out_dir)
         paths = [p for p in paths if p.exists()]
         if paths:
@@ -451,7 +457,7 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
             info = ydl.extract_info(normalized_url, download=False)
     except Exception:
-        if _is_tiktok_photo_url(normalized_url):
+        if is_tt_photo:
             paths, meta = _download_tiktok_photo_page(normalized_url, out_dir)
             paths = [p for p in paths if p.exists()]
             if paths:
