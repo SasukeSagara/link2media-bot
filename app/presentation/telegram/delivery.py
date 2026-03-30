@@ -26,9 +26,13 @@ def _is_video_file(path: Path) -> bool:
     return path.suffix.lower() in _VIDEO_SUFFIX
 
 
-async def send_gallery_to_message(msg, paths: list[Path], *, caption: str | None) -> None:
+async def send_gallery_to_message(
+    msg, paths: list[Path], *, caption: str | None
+) -> None:
     if not paths:
-        await msg.reply_text("Не удалось подготовить файлы для Telegram (размер или формат).")
+        await msg.reply_text(
+            "Не удалось подготовить файлы для Telegram (размер или формат)."
+        )
         return
 
     caption_used = False
@@ -42,7 +46,7 @@ async def send_gallery_to_message(msg, paths: list[Path], *, caption: str | None
 
     album_max = get_settings().telegram_album_max
     for i in range(0, len(paths), album_max):
-        chunk = paths[i:i + album_max]
+        chunk = paths[i : i + album_max]
         if len(chunk) == 1:
             p = chunk[0]
             cap = _take_caption()
@@ -166,7 +170,9 @@ async def answer_inline_empty_query(query) -> None:
     )
 
 
-async def answer_inline_cached_video(query, file_id: str, title: str, description: str | None, caption: str | None) -> None:
+async def answer_inline_cached_video(
+    query, file_id: str, title: str, description: str | None, caption: str | None
+) -> None:
     await query.answer(
         [
             InlineQueryResultCachedVideo(
@@ -177,12 +183,14 @@ async def answer_inline_cached_video(query, file_id: str, title: str, descriptio
                 caption=caption,
             )
         ],
-        cache_time=60,
+        cache_time=0,
         is_personal=True,
     )
 
 
-async def upload_video_to_cache_or_user(bot, path: Path, *, cache_chat_id: int | None, user_id: int) -> str | None:
+async def upload_video_to_cache_or_user(
+    bot, path: Path, *, cache_chat_id: int | None, user_id: int
+) -> str | None:
     file_id: str | None = None
     msg_id: int | None = None
     used_chat: int | None = None
@@ -190,7 +198,9 @@ async def upload_video_to_cache_or_user(bot, path: Path, *, cache_chat_id: int |
     if cache_chat_id is not None:
         try:
             with path.open("rb") as f:
-                m = await bot.send_video(chat_id=cache_chat_id, video=f, supports_streaming=True)
+                m = await bot.send_video(
+                    chat_id=cache_chat_id, video=f, supports_streaming=True
+                )
             if m and m.video:
                 file_id = m.video.file_id
                 msg_id = m.message_id
@@ -201,7 +211,9 @@ async def upload_video_to_cache_or_user(bot, path: Path, *, cache_chat_id: int |
     if file_id is None:
         try:
             with path.open("rb") as f:
-                m = await bot.send_video(chat_id=user_id, video=f, supports_streaming=True)
+                m = await bot.send_video(
+                    chat_id=user_id, video=f, supports_streaming=True
+                )
             if m and m.video:
                 file_id = m.video.file_id
                 msg_id = m.message_id
@@ -210,6 +222,45 @@ async def upload_video_to_cache_or_user(bot, path: Path, *, cache_chat_id: int |
             pass
         except TelegramError:
             logger.exception("send_video в ЛС пользователю")
+
+    if msg_id is not None and used_chat is not None:
+        try:
+            await bot.delete_message(chat_id=used_chat, message_id=msg_id)
+        except TelegramError:
+            pass
+    return file_id
+
+
+async def upload_video_note_to_cache_or_user(
+    bot, path: Path, *, cache_chat_id: int | None, user_id: int
+) -> str | None:
+    file_id: str | None = None
+    msg_id: int | None = None
+    used_chat: int | None = None
+
+    if cache_chat_id is not None:
+        try:
+            with path.open("rb") as f:
+                m = await bot.send_video_note(chat_id=cache_chat_id, video_note=f)
+            if m and m.video_note:
+                file_id = m.video_note.file_id
+                msg_id = m.message_id
+                used_chat = cache_chat_id
+        except TelegramError:
+            logger.exception("send_video_note в TELEGRAM_CACHE_CHAT_ID")
+
+    if file_id is None:
+        try:
+            with path.open("rb") as f:
+                m = await bot.send_video_note(chat_id=user_id, video_note=f)
+            if m and m.video_note:
+                file_id = m.video_note.file_id
+                msg_id = m.message_id
+                used_chat = user_id
+        except Forbidden:
+            pass
+        except TelegramError:
+            logger.exception("send_video_note в ЛС пользователю")
 
     if msg_id is not None and used_chat is not None:
         try:

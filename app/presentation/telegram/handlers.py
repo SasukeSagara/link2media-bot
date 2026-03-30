@@ -33,6 +33,7 @@ from app.presentation.telegram.delivery import (
     answer_inline_video_too_large,
     send_gallery_to_message,
     upload_video_to_cache_or_user,
+    upload_video_note_to_cache_or_user,
 )
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
@@ -72,9 +73,9 @@ def _render_settings_text(
     return (
         "Персональные настройки:\n\n"
         f"- SEND_ORIGINAL_CAPTION: {_state_icon(send_original_caption)}\n"
-        f"- PREFER_VIDEO_NOTE: {_state_icon(prefer_video_note)}\n\n"
-        "Примечание: video note применяется только для обычных сообщений. "
-        "В inline используется fallback на обычное видео."
+        f"- PREFER_VIDEO_NOTE: {_state_icon(prefer_video_note)} (inline: experimental, fallback)\n\n"
+        "Примечание: в inline бот сначала пробует режим кружка, "
+        "а при несовместимости автоматически отправляет обычное видео."
     )
 
 
@@ -349,23 +350,64 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await answer_inline_video_too_large(q, url)
             return
 
-        file_id = await upload_video_to_cache_or_user(
-            context.bot,
-            path,
-            cache_chat_id=cache_id,
-            user_id=user_id,
-        )
+        file_id: str | None = None
+        used_video_note_file_id = False
+        prepared_inline_note_path: Path | None = None
+        if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            prepared_inline_note_path = await _prepare_video_note(path)
+            note_source = prepared_inline_note_path or path
+            file_id = await upload_video_note_to_cache_or_user(
+                context.bot,
+                note_source,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
+            used_video_note_file_id = file_id is not None
+
+        if file_id is None:
+            file_id = await upload_video_to_cache_or_user(
+                context.bot,
+                path,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
         if file_id is None:
             await answer_inline_unavailable(q, url)
             return
 
         cap = meta.caption if prefs.send_original_caption else None
-        await answer_inline_cached_video(
-            q,
-            file_id=file_id,
-            title=(meta.title or "Видео"),
-            description=meta.description,
-            caption=cap,
-        )
+        try:
+            await answer_inline_cached_video(
+                q,
+                file_id=file_id,
+                title=(meta.title or "Видео"),
+                description=meta.description,
+                caption=cap,
+            )
+        except TelegramError:
+            if not used_video_note_file_id:
+                raise
+            fallback_file_id = await upload_video_to_cache_or_user(
+                context.bot,
+                path,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
+            if fallback_file_id is None:
+                await answer_inline_unavailable(q, url)
+                return
+            await answer_inline_cached_video(
+                q,
+                file_id=fallback_file_id,
+                title=(meta.title or "Видео"),
+                description=meta.description,
+                caption=cap,
+            )
+        finally:
+            if prepared_inline_note_path and prepared_inline_note_path != path:
+                try:
+                    prepared_inline_note_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     finally:
         service.cleanup_result(result)
