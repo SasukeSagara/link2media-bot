@@ -57,9 +57,10 @@ def _normalize_caption_text(raw: Any) -> str:
         return ""
     text = str(raw)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    # Некоторые источники отдают переносы как литералы '\n'.
-    if "\n" not in text and "\\n" in text:
-        text = text.replace("\\r\\n", "\n").replace("\\n", "\n")
+    # Некоторые источники смешивают реальные и литеральные переносы.
+    # Нормализуем в любом случае, чтобы подпись в Telegram сохраняла абзацы.
+    if "\\n" in text or "\\r" in text:
+        text = text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
     return text
 
 
