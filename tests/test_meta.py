@@ -1,4 +1,4 @@
-from app.meta import build_video_meta
+from app.domain.video_meta import build_video_meta
 
 
 def test_build_video_meta_prefers_description_first_line_for_title() -> None:

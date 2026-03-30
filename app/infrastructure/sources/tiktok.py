@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from app.download_result import DownloadResult
-from app.ytdlp_download import download_unified
+from app.domain.download_result import DownloadResult
+from app.infrastructure.downloader.unified import download_unified
 
 _TIKTOK_RE = re.compile(
     r"(https?://(?:www\.|vm\.|vt\.|m\.)?(?:tiktok\.com|vm\.tiktok\.com|vt\.tiktok\.com)/[^\s]+)",

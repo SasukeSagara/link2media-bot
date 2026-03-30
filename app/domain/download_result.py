@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from app.meta import VideoMeta
+from app.domain.video_meta import VideoMeta
 
 
 @dataclass(frozen=True)
@@ -22,8 +22,4 @@ class DownloadResult:
 
     @staticmethod
     def gallery(paths: list[Path], meta: VideoMeta) -> DownloadResult:
-        return DownloadResult(
-            kind="gallery",
-            meta=meta,
-            gallery_paths=tuple(paths),
-        )
+        return DownloadResult(kind="gallery", meta=meta, gallery_paths=tuple(paths))

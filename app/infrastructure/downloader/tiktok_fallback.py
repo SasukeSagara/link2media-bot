@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlunparse
 
-from app.meta import VideoMeta, build_video_meta
+from app.config import get_settings
+from app.domain.video_meta import VideoMeta, build_video_meta
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +67,21 @@ def is_tiktok_photo_url(url: str) -> bool:
 
 
 def _http_download_file(url: str, dest: Path, headers: dict[str, str]) -> None:
+    settings = get_settings()
     h = {k: v for k, v in headers.items() if v}
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        dest.write_bytes(resp.read())
+    last_err: Exception | None = None
+    for attempt in range(1, settings.network_retry_attempts + 1):
+        try:
+            req = urllib.request.Request(url, headers=h)
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                dest.write_bytes(resp.read())
+            return
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+            if attempt < settings.network_retry_attempts:
+                time.sleep(settings.network_retry_base_delay_sec * attempt)
+    if last_err:
+        raise last_err
 
 
 def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:

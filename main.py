@@ -14,17 +14,27 @@ from telegram.ext import (
     filters,
 )
 
+from app.application.context import get_current_job_id
 from app.config import get_settings
-from app.handlers import cmd_help, cmd_start, on_inline_query, on_text
-from app.queue import DownloadQueue
+from app.presentation.telegram.handlers import cmd_help, cmd_start, on_inline_query, on_text
+from app.infrastructure.queue.download_queue import DownloadQueue
+
+
+class _JobIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.job_id = get_current_job_id() or "-"
+        return True
 
 
 def _setup_logging(level_name: str) -> None:
     level = getattr(logging, level_name.upper(), logging.INFO)
     logging.basicConfig(
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        format="%(asctime)s - %(name)s - %(levelname)s - [job:%(job_id)s] - %(message)s",
         level=level,
     )
+    job_filter = _JobIdFilter()
+    for h in logging.getLogger().handlers:
+        h.addFilter(job_filter)
 
 
 def main() -> None:
@@ -50,6 +60,8 @@ def main() -> None:
     async def post_shutdown(app: Application) -> None:
         q = app.bot_data.get("download_queue")
         if isinstance(q, DownloadQueue):
+            snap = q.snapshot()
+            logging.getLogger(__name__).info("queue snapshot before stop: %s", snap)
             await q.stop(drain_timeout_sec=settings.queue_shutdown_timeout_sec)
 
     application = (

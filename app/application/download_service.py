@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import urllib.error
+import uuid
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 
+from yt_dlp.utils import DownloadError as YtDlpDownloadError
+
+from app.application.context import set_current_job_id
 from app.application.errors import (
     DownloadTimeoutError,
     ExtractionError,
     FileTooLargeError,
+    NetworkError,
     QueueOverloadedError,
     QueueStoppedError,
+    SourceUnsupportedError,
 )
-from app.download_result import DownloadResult
-from app.queue import DownloadQueue
-from app.sources.base import MediaSource
-from app.ytdlp_download import MAX_PHOTO_BYTES, MAX_VIDEO_BYTES
+from app.config import get_settings
+from app.domain.download_result import DownloadResult
+from app.infrastructure.queue.download_queue import DownloadQueue
+from app.infrastructure.sources.base import MediaSource
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +45,34 @@ class DownloadService:
     def __init__(self, queue: DownloadQueue) -> None:
         self._queue = queue
 
+    @staticmethod
+    def _classify_download_exception(exc: Exception) -> Exception:
+        if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
+            return NetworkError()
+        if isinstance(exc, YtDlpDownloadError):
+            text = str(exc).lower()
+            if "unsupported url" in text or "unsupported" in text:
+                return SourceUnsupportedError()
+            if "timed out" in text or "network" in text:
+                return NetworkError()
+            return ExtractionError()
+        return ExtractionError()
+
     async def download(self, source: MediaSource, url: str, *, inline: bool) -> DownloadResult:
+        job_id = uuid.uuid4().hex[:12]
+
+        def _job() -> DownloadResult:
+            set_current_job_id(job_id)
+            try:
+                return source.download(url, inline=inline)
+            finally:
+                set_current_job_id(None)
+
         try:
-            return await self._queue.submit(partial(source.download, url, inline=inline))
+            logger.info("download start source=%s inline=%s job=%s", source.name, inline, job_id)
+            result = await self._queue.submit(_job, job_id=job_id)
+            logger.info("download done source=%s kind=%s job=%s", source.name, result.kind, job_id)
+            return result
         except asyncio.TimeoutError as e:
             raise DownloadTimeoutError() from e
         except OverflowError as e:
@@ -52,8 +83,9 @@ class DownloadService:
                 raise QueueStoppedError() from e
             raise ExtractionError() from e
         except Exception as e:
-            logger.exception("download service: extraction failed")
-            raise ExtractionError() from e
+            mapped = self._classify_download_exception(e)
+            logger.exception("download service: failed job=%s reason=%s", job_id, type(mapped).__name__)
+            raise mapped from e
 
     async def download_with_timeout(
         self,
@@ -92,7 +124,7 @@ class DownloadService:
         )
 
     def validate_video_size(self, path: Path) -> None:
-        if path.stat().st_size > MAX_VIDEO_BYTES:
+        if path.stat().st_size > get_settings().max_video_bytes:
             raise FileTooLargeError()
 
     def cleanup_result(self, result: DownloadResult) -> None:
@@ -113,10 +145,10 @@ class DownloadService:
                 continue
             sz = p.stat().st_size
             if self._is_video_file(p):
-                if sz <= MAX_VIDEO_BYTES:
+                if sz <= get_settings().max_video_bytes:
                     good.append(p)
             else:
-                if sz <= MAX_PHOTO_BYTES:
+                if sz <= get_settings().max_photo_bytes:
                     good.append(p)
         return good
 
@@ -130,7 +162,7 @@ class DownloadService:
             except OSError:
                 pass
         for d in parents:
-            if d.name.startswith("ttd_job_"):
+            if d.name.startswith(get_settings().temp_dir_prefix):
                 try:
                     d.rmdir()
                 except OSError:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from app.download_result import DownloadResult
+from app.domain.download_result import DownloadResult
 
 
 class MediaSource(Protocol):
@@ -12,7 +12,6 @@ class MediaSource(Protocol):
     priority: int
 
     def find_url_in_text(self, text: str) -> str | None:
-        """Возвращает URL из текста или None."""
         ...
 
     def download(self, url: str, *, inline: bool) -> DownloadResult:

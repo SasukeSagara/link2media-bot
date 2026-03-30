@@ -1,10 +1,10 @@
-"""Реестр источников: более специфичные (выше priority) проверяются раньше."""
+"""Реестр источников: более специфичные проверяются раньше."""
 
 from __future__ import annotations
 
-from app.sources.base import MediaSource
-from app.sources.generic import GenericYtDlpSource
-from app.sources.tiktok import TikTokSource
+from app.infrastructure.sources.base import MediaSource
+from app.infrastructure.sources.generic import GenericYtDlpSource
+from app.infrastructure.sources.tiktok import TikTokSource
 
 _SOURCES: tuple[MediaSource, ...] = (
     TikTokSource(),
@@ -13,7 +13,6 @@ _SOURCES: tuple[MediaSource, ...] = (
 
 
 def resolve_url_from_text(text: str) -> tuple[str, MediaSource] | None:
-    """Находит URL и подходящий источник."""
     for src in sorted(_SOURCES, key=lambda s: s.priority, reverse=True):
         url = src.find_url_in_text(text)
         if url:

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import logging
 import shutil
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 import yt_dlp
+from yt_dlp.utils import DownloadError as YtDlpDownloadError
 
+from app.config import get_settings
 from app.domain.policies import collect_image_only_formats
-from app.meta import VideoMeta, build_video_meta
+from app.domain.video_meta import VideoMeta, build_video_meta
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +65,24 @@ def has_ffmpeg() -> bool:
 
 
 def extract_info(url: str) -> dict[str, Any] | None:
-    with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
-        return ydl.extract_info(url, download=False)
+    settings = get_settings()
+    last_err: Exception | None = None
+    for attempt in range(1, settings.network_retry_attempts + 1):
+        try:
+            with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
+                return ydl.extract_info(url, download=False)
+        except YtDlpDownloadError as e:
+            last_err = e
+            text = str(e).lower()
+            if "timed out" not in text and "network" not in text:
+                raise
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+        if attempt < settings.network_retry_attempts:
+            time.sleep(settings.network_retry_base_delay_sec * attempt)
+    if last_err:
+        raise last_err
+    return None
 
 
 def download_playlist_files(url: str, out_dir: Path, *, inline: bool) -> list[Path]:
@@ -171,10 +190,21 @@ def download_image_formats(info: dict[str, Any], out_dir: Path) -> list[Path]:
 
 
 def _http_download_file(url: str, dest: Path, headers: dict[str, str]) -> None:
+    settings = get_settings()
     h = {k: v for k, v in headers.items() if v}
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        dest.write_bytes(resp.read())
+    last_err: Exception | None = None
+    for attempt in range(1, settings.network_retry_attempts + 1):
+        try:
+            req = urllib.request.Request(url, headers=h)
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                dest.write_bytes(resp.read())
+            return
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+            if attempt < settings.network_retry_attempts:
+                time.sleep(settings.network_retry_base_delay_sec * attempt)
+    if last_err:
+        raise last_err
 
 
 def _finished_hook(finished: list[str]) -> Any:

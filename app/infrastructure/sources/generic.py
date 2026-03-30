@@ -1,13 +1,12 @@
-"""Источник: произвольный HTTP(S) URL, если yt-dlp умеет (Instagram, YouTube Shorts и т.д.)."""
+"""Источник: произвольный HTTP(S) URL для yt-dlp."""
 
 from __future__ import annotations
 
 import re
 
-from app.download_result import DownloadResult
-from app.ytdlp_download import download_unified
+from app.domain.download_result import DownloadResult
+from app.infrastructure.downloader.unified import download_unified
 
-# Первая похожая на URL подстрока; TikTok обрабатывается источником с большим priority
 _URL_RE = re.compile(r"(https?://[^\s]+)", re.IGNORECASE)
 
 

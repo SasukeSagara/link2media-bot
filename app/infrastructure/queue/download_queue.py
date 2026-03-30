@@ -1,32 +1,29 @@
-"""Очередь загрузок: несколько воркеров, FIFO, тяжёлая работа в executor."""
+"""Очередь загрузок: воркеры, bounded queue, graceful shutdown."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
-
 T = TypeVar("T")
 
 
 class DownloadQueue:
-    """
-    Очередь задач вида «синхронная функция без аргументов».
-    Воркеры последовательно забирают задачи и выполняют их в ThreadPoolExecutor.
-    """
-
     def __init__(self, worker_count: int = 2, max_queue_size: int = 100) -> None:
         self._worker_count = max(1, worker_count)
         self._max_queue_size = max(1, max_queue_size)
         self._queue: asyncio.Queue[
-            tuple[Callable[[], Any] | None, asyncio.Future[Any] | None]
+            tuple[Callable[[], Any] | None, asyncio.Future[Any] | None, str, float]
         ] = asyncio.Queue(maxsize=self._max_queue_size)
         self._workers: list[asyncio.Task[None]] = []
         self._running = False
         self._stopping = False
+        self._submitted = 0
+        self._completed = 0
 
     async def start(self) -> None:
         if self._running:
@@ -48,7 +45,7 @@ class DownloadQueue:
         except asyncio.TimeoutError:
             logger.warning("Очередь загрузок: drain timeout after %.1fs", drain_timeout_sec)
         for _ in self._workers:
-            await self._queue.put((None, None))
+            await self._queue.put((None, None, "shutdown", time.monotonic()))
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
         self._running = False
@@ -57,26 +54,47 @@ class DownloadQueue:
     async def _worker_loop(self, idx: int) -> None:
         logger.debug("worker %s запущен", idx)
         while True:
-            fn, fut = await self._queue.get()
+            fn, fut, job_id, enqueued_at = await self._queue.get()
             try:
                 if fn is None:
                     return
                 loop = asyncio.get_running_loop()
+                started = time.monotonic()
                 result = await loop.run_in_executor(None, fn)
+                duration_ms = (time.monotonic() - started) * 1000.0
+                wait_ms = (started - enqueued_at) * 1000.0
                 if fut is not None and not fut.done():
                     fut.set_result(result)
+                logger.debug(
+                    "queue worker=%s job=%s wait_ms=%.1f exec_ms=%.1f qsize=%s",
+                    idx,
+                    job_id,
+                    wait_ms,
+                    duration_ms,
+                    self._queue.qsize(),
+                )
             except Exception as e:
                 if fut is not None and not fut.done():
                     fut.set_exception(e)
             finally:
+                self._completed += 1
                 self._queue.task_done()
 
-    async def submit(self, fn: Callable[[], T]) -> T:
+    async def submit(self, fn: Callable[[], T], *, job_id: str = "job") -> T:
         if not self._running or self._stopping:
             raise RuntimeError("download queue is stopped")
         if self._queue.full():
             raise OverflowError("download queue is full")
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[T] = loop.create_future()
-        await self._queue.put((fn, fut))
+        self._submitted += 1
+        await self._queue.put((fn, fut, job_id, time.monotonic()))
         return await fut
+
+    def snapshot(self) -> dict[str, int]:
+        return {
+            "qsize": self._queue.qsize(),
+            "submitted": self._submitted,
+            "completed": self._completed,
+            "workers": len(self._workers),
+        }

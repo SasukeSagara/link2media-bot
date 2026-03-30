@@ -53,6 +53,39 @@ class Settings(BaseSettings):
         le=120.0,
         validation_alias="QUEUE_SHUTDOWN_TIMEOUT_SEC",
     )
+    max_video_bytes: int = Field(
+        default=50 * 1024 * 1024,
+        ge=1_000_000,
+        validation_alias="MAX_VIDEO_BYTES",
+    )
+    max_photo_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=100_000,
+        validation_alias="MAX_PHOTO_BYTES",
+    )
+    telegram_album_max: int = Field(
+        default=10,
+        ge=2,
+        le=10,
+        validation_alias="TELEGRAM_ALBUM_MAX",
+    )
+    network_retry_attempts: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        validation_alias="NETWORK_RETRY_ATTEMPTS",
+    )
+    network_retry_base_delay_sec: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=10.0,
+        validation_alias="NETWORK_RETRY_BASE_DELAY_SEC",
+    )
+    temp_dir_prefix: str = Field(
+        default="ttd_job_",
+        min_length=1,
+        validation_alias="TEMP_DIR_PREFIX",
+    )
     allowed_user_ids: frozenset[int] | None = Field(
         default=None,
         description="Пусто — все пользователи; иначе только перечисленные id",

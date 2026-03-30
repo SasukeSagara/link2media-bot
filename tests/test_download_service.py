@@ -1,9 +1,9 @@
 import pytest
 
 from app.application.download_service import DownloadService
-from app.download_result import DownloadResult
-from app.meta import VideoMeta
-from app.queue import DownloadQueue
+from app.domain.download_result import DownloadResult
+from app.domain.video_meta import VideoMeta
+from app.infrastructure.queue.download_queue import DownloadQueue
 
 
 class FakeSource:
