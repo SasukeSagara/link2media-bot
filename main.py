@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from pydantic import ValidationError
-from telegram import Update
+from telegram import BotCommand, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -72,6 +72,13 @@ def main() -> None:
         app.bot_data["user_preferences_service"] = UserPreferencesService(
             prefs_repo,
             settings,
+        )
+        await app.bot.set_my_commands(
+            [
+                BotCommand("start", "Описание и быстрый старт"),
+                BotCommand("help", "Показать помощь"),
+                BotCommand("settings", "Персональные настройки"),
+            ]
         )
 
     async def post_shutdown(app: Application) -> None:
