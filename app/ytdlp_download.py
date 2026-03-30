@@ -47,6 +47,7 @@ YDL_DOWNLOAD_INLINE: dict[str, Any] = {
 # Лимиты Telegram Bot API (ориентиры)
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
+_MIN_VALID_VIDEO_BYTES = 64 * 1024
 
 _TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
 
@@ -244,15 +245,19 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
 
     if not image_urls:
         # Минимальный fallback: берём og:image, если JSON-структуры не распарсились.
-        m = re.search(
+        for pat in (
             r'<meta[^>]+property=(?:"|\')og:image(?:"|\')[^>]+content=(?:"|\')([^"\']+)(?:"|\')',
-            html,
-            re.IGNORECASE,
-        )
-        if m:
-            og_image = m.group(1).strip()
-            if og_image.startswith("http"):
-                image_urls.append(og_image)
+            r'<meta[^>]+content=(?:"|\')([^"\']+)(?:"|\')[^>]+property=(?:"|\')og:image(?:"|\')',
+            r'<meta[^>]+name=(?:"|\')twitter:image(?:"|\')[^>]+content=(?:"|\')([^"\']+)(?:"|\')',
+            r'<meta[^>]+content=(?:"|\')([^"\']+)(?:"|\')[^>]+name=(?:"|\')twitter:image(?:"|\')',
+        ):
+            m = re.search(pat, html, re.IGNORECASE)
+            if not m:
+                continue
+            img_url = m.group(1).strip()
+            if img_url.startswith("http"):
+                image_urls.append(img_url)
+                break
 
     return image_urls, desc, uploader
 
@@ -327,6 +332,21 @@ def _download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vi
         except (urllib.error.URLError, OSError, TimeoutError):
             logger.exception("скачивание TikTok photo кадра %s не удалось", i)
     return paths, meta
+
+
+def _is_valid_video_fallback(path: Path | None, meta: VideoMeta) -> bool:
+    if not path or not path.exists():
+        return False
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    if size < _MIN_VALID_VIDEO_BYTES:
+        return False
+    # Для подозрительных tiny-видео без описания считаем fallback невалидным.
+    if not (meta.title or "").strip() and not (meta.description or "").strip():
+        return False
+    return True
 
 
 def _download_image_formats(
@@ -467,8 +487,9 @@ def download_unified(url: str, *, inline: bool = False) -> DownloadResult:
         video_alt_url = _tiktok_photo_to_video_url(normalized_url)
         if video_alt_url:
             path, meta_v = _download_single_video_file(video_alt_url, out_dir, inline=inline)
-            if path and path.exists():
+            if _is_valid_video_fallback(path, meta_v):
                 return DownloadResult.video(path, meta_v)
+            logger.warning("TikTok /video fallback дал невалидный файл, пропускаем")
         # Не вызываем extract_info повторно для /photo/: он стабильно падает Unsupported URL.
         return DownloadResult.video(None, meta_fb)
 
