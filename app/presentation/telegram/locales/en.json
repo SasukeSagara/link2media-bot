@@ -2,6 +2,9 @@
   "label": "English",
   "flag": "🇬🇧",
   "messages": {
+    "command_start_label": "Description and quick start",
+    "command_help_label": "Show help",
+    "command_settings_label": "Personal settings",
     "access_limited": "Access to this bot is restricted.",
     "send_link_help": "Send a link and I will download video or gallery (photos/carousel) if yt-dlp supports it.\n\nSupported sources are yt-dlp compatible (TikTok, Instagram*, YouTube Shorts, etc.).\nIn any chat: @%s and paste the link.\nFor albums in inline mode, open the bot in private chat.\n\n*Instagram may require cookies - check yt-dlp docs.",
     "cache_hint": "\n\nFor stable inline, set TELEGRAM_CACHE_CHAT_ID (channel/group where bot is admin). Otherwise inline uses your DM (requires /start with the bot).",

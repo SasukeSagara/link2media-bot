@@ -2,6 +2,9 @@
   "label": "Русский",
   "flag": "🇷🇺",
   "messages": {
+    "command_start_label": "Описание и быстрый старт",
+    "command_help_label": "Показать помощь",
+    "command_settings_label": "Персональные настройки",
     "access_limited": "Доступ к боту ограничен.",
     "send_link_help": "Пришлите ссылку — скачаю видео или альбом (фото/карусель), если yt-dlp это отдаёт.\n\nПоддерживаются сайты из yt-dlp (TikTok, Instagram*, YouTube Shorts и др.).\nВ любом чате: @%s и вставьте ссылку.\nАльбомы в inline лучше открывать бота в личку.\n\n*Instagram может требовать cookies — см. документацию yt-dlp.",
     "cache_hint": "\n\nДля стабильного inline задайте TELEGRAM_CACHE_CHAT_ID (канал/группа, бот — админ), иначе inline использует ваш ЛС (нужен /start у бота).",

@@ -47,6 +47,10 @@ def locale_label(code: str) -> tuple[str, str]:
     return (label, flag)
 
 
+def available_locales() -> frozenset[str]:
+    return frozenset(_load_locales().keys())
+
+
 def t(locale: str, key: str, **kwargs: Any) -> str:
     normalized = normalize_locale_code(locale) or "en"
     locales = _load_locales()

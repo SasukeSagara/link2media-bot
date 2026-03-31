@@ -29,6 +29,7 @@ from app.presentation.telegram.handlers import (
     on_settings_callback,
     on_text,
 )
+from app.presentation.telegram.i18n import available_locales, t
 from app.infrastructure.queue.download_queue import DownloadQueue
 
 
@@ -73,13 +74,21 @@ def main() -> None:
             prefs_repo,
             settings,
         )
-        await app.bot.set_my_commands(
-            [
-                BotCommand("start", "Описание и быстрый старт"),
-                BotCommand("help", "Показать помощь"),
-                BotCommand("settings", "Персональные настройки"),
+        locales = available_locales()
+        commands_default = [
+            BotCommand("start", t("en", "command_start_label")),
+            BotCommand("help", t("en", "command_help_label")),
+            BotCommand("settings", t("en", "command_settings_label")),
+        ]
+        await app.bot.set_my_commands(commands_default)
+
+        for locale in sorted(locales):
+            commands_locale = [
+                BotCommand("start", t(locale, "command_start_label")),
+                BotCommand("help", t(locale, "command_help_label")),
+                BotCommand("settings", t(locale, "command_settings_label")),
             ]
-        )
+            await app.bot.set_my_commands(commands_locale, language_code=locale)
 
     async def post_shutdown(app: Application) -> None:
         q = app.bot_data.get("download_queue")
