@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, Sequence
@@ -13,7 +14,11 @@ class SqliteMediaFileCacheRepository:
     def __init__(self, db_path: str) -> None:
         self._hold: sqlite3.Connection | None = None
         if db_path == ":memory:":
-            self._hold = sqlite3.connect("file:ttd_mc?mode=memory&cache=shared", uri=True)
+            # Отдельная in-memory БД на экземпляр (иначе тесты и несколько репо делят одну таблицу).
+            mem = uuid.uuid4().hex
+            self._hold = sqlite3.connect(
+                f"file:ttd_mc_{mem}?mode=memory&cache=shared", uri=True
+            )
             self._init_schema_on(self._hold)
             self._hold.commit()
             self._dsn = None

@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 
 from telegram import (
     InlineQueryResultArticle,
+    InlineQueryResultCachedPhoto,
     InlineQueryResultCachedVideo,
     InputMediaPhoto,
     InputMediaVideo,
@@ -19,6 +20,7 @@ from telegram import (
 from telegram.error import Forbidden, TelegramError
 
 from app.config import get_settings
+from app.infrastructure.media_cache.resolve import MEDIA_CACHE_PROFILE_GALLERY
 from app.presentation.i18n import (
     inline_gallery_hint_description,
     inline_gallery_hint_title,
@@ -27,9 +29,6 @@ from app.presentation.i18n import (
 
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
-
-# Профиль SQLite media cache для медиагруппы (массив file_id).
-MEDIA_CACHE_PROFILE_GALLERY = "gallery"
 
 
 class GallerySendResult(NamedTuple):
@@ -332,6 +331,37 @@ async def answer_inline_cached_video(
     )
 
 
+async def answer_inline_cached_gallery(
+    query,
+    file_ids: list[str],
+    *,
+    url: str,
+    title: str,
+    description: str | None,
+    caption: str | None,
+    caption_entities: tuple[MessageEntity, ...] = (),
+    locale: str,
+) -> None:
+    """Несколько CachedPhoto по file_id из SQLite (без повторной загрузки файлов)."""
+    if not file_ids:
+        await answer_inline_download_failed(query, url, locale=locale)
+        return
+    results: list[Any] = []
+    for idx, fid in enumerate(file_ids):
+        tid = str(uuid.uuid4())[:64]
+        results.append(
+            InlineQueryResultCachedPhoto(
+                id=tid,
+                photo_file_id=fid,
+                title=(title[:120] if idx == 0 else f"{title[:80]} ({idx + 1})"),
+                description=description if idx == 0 else None,
+                caption=caption if idx == 0 else None,
+                caption_entities=caption_entities if idx == 0 else (),
+            )
+        )
+    await query.answer(results, cache_time=0, is_personal=True)
+
+
 async def upload_video_to_cache_or_user(
     bot, path: Path, *, cache_chat_id: int | None, user_id: int
 ) -> str | None:
@@ -366,6 +396,46 @@ async def upload_video_to_cache_or_user(
             pass
         except TelegramError:
             logger.exception("send_video в ЛС пользователю")
+
+    if msg_id is not None and used_chat is not None:
+        try:
+            await bot.delete_message(chat_id=used_chat, message_id=msg_id)
+        except TelegramError:
+            pass
+    return file_id
+
+
+async def upload_photo_to_cache_or_user(
+    bot, path: Path, *, cache_chat_id: int | None, user_id: int
+) -> str | None:
+    """Один раз отправить фото в cache-chat или ЛС, удалить сообщение, вернуть file_id."""
+    file_id: str | None = None
+    msg_id: int | None = None
+    used_chat: int | None = None
+
+    if cache_chat_id is not None:
+        try:
+            with path.open("rb") as f:
+                m = await bot.send_photo(chat_id=cache_chat_id, photo=f)
+            if m and m.photo:
+                file_id = m.photo[-1].file_id
+                msg_id = m.message_id
+                used_chat = cache_chat_id
+        except TelegramError:
+            logger.exception("send_photo в TELEGRAM_CACHE_CHAT_ID")
+
+    if file_id is None:
+        try:
+            with path.open("rb") as f:
+                m = await bot.send_photo(chat_id=user_id, photo=f)
+            if m and m.photo:
+                file_id = m.photo[-1].file_id
+                msg_id = m.message_id
+                used_chat = user_id
+        except Forbidden:
+            pass
+        except TelegramError:
+            logger.exception("send_photo в ЛС пользователю")
 
     if msg_id is not None and used_chat is not None:
         try:
@@ -412,6 +482,26 @@ async def upload_video_note_to_cache_or_user(
         except TelegramError:
             pass
     return file_id
+
+
+async def try_deliver_cached_video_note_chat(
+    msg: Message,
+    file_id: str,
+    *,
+    standalone: bool,
+) -> Message | None:
+    """Кружок по file_id из кеша."""
+    try:
+        bot = msg.get_bot()
+        if standalone:
+            return await bot.send_video_note(
+                chat_id=msg.chat_id,
+                message_thread_id=msg.message_thread_id,
+                video_note=file_id,
+            )
+        return await msg.reply_video_note(video_note=file_id)
+    except TelegramError:
+        return None
 
 
 async def try_deliver_cached_gallery_chat(
