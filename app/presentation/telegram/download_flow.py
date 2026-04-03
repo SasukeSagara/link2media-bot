@@ -28,6 +28,7 @@ from app.presentation.telegram.caption import (
     overflow_caption_separate_from_user_message,
     send_caption_reply_to,
 )
+from app.infrastructure.downloader.tiktok_fallback import tiktok_caption_from_page_or_oembed
 from app.infrastructure.media_cache import media_url_fingerprint
 from app.presentation.telegram.delivery import (
     answer_inline_cached_video,
@@ -96,8 +97,11 @@ async def run_chat_url_flow(
         h = media_url_fingerprint(url)
         cached = repo.get(h, "video", pv)
         if cached and len(cached) == 1:
+            base_caption = None
+            if prefs.send_original_caption:
+                base_caption = tiktok_caption_from_page_or_oembed(url)
             caption_payload = build_caption_payload(
-                base_caption=None,
+                base_caption=base_caption,
                 include_original_link=prefs.send_original_caption and s.send_original_link,
                 original_url=url,
                 link_text=t(locale, "original_link_text"),

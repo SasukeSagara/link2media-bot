@@ -87,6 +87,28 @@ def _restore_newlines_for_numbered_lists(t: str) -> str:
     return t
 
 
+# Чеклисты и CTA в TikTok часто приходят одной строкой из JSON (без \\n).
+_TIKTOK_CHECK_BULLET_RE = re.compile(r"(?<!\n)\s+(?=[✔✅]\ufe0f?(?:\s|$))")
+_TIKTOK_Q_FINGER_RE = re.compile(r"\?\s*([👇⬇️🔽🔻])\s+", re.UNICODE)
+_TIKTOK_FINGER_COMMENT_RE = re.compile(r"([👇⬇️🔽🔻])\s+(Comment\b)", re.IGNORECASE | re.UNICODE)
+_TIKTOK_ENVELOPE_CTA_RE = re.compile(r"([!?.])\s+(📩|[\U0001f4e8-\U0001f4ef])", re.UNICODE)
+
+
+def _restore_tiktok_flat_caption(t: str) -> str:
+    """Восстанавливает типичные абзацы, если API отдал описание без переносов."""
+    if len(t) < 50:
+        return t
+    if t.count("\n") >= 2:
+        return t
+    out = t
+    out = _TIKTOK_CHECK_BULLET_RE.sub("\n", out)
+    out = _TIKTOK_Q_FINGER_RE.sub(r"?\n\1\n", out)
+    out = _TIKTOK_FINGER_COMMENT_RE.sub(r"\1\n\2", out)
+    out = _TIKTOK_ENVELOPE_CTA_RE.sub(r"\1\n\2", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out
+
+
 def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str:
     """Нормализует текст подписи; лимит — защита от аномально длинных ответов API (не лимит Telegram)."""
     t = text.strip()
@@ -94,6 +116,7 @@ def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str
         return ""
     t = re.sub(r"(?<!\n)\s+(?=(?:#\w+[\s]*){2,}$)", "\n", t)
     t = _restore_newlines_for_numbered_lists(t)
+    t = _restore_tiktok_flat_caption(t)
     if len(t) <= max_len:
         return t
     cut = t[: max_len - 1].rstrip()

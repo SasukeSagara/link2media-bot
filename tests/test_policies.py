@@ -16,3 +16,15 @@ def test_collect_image_only_formats_filters_non_images() -> None:
     }
     out = collect_image_only_formats(info)
     assert len(out) == 2
+
+
+def test_collect_image_only_formats_empty_ext_with_image_url() -> None:
+    """yt-dlp иногда не заполняет ext у слайдов карусели TikTok."""
+    info = {
+        "formats": [
+            {"vcodec": "none", "url": "https://cdn.example/a.webp?x=1"},
+            {"ext": "", "vcodec": "none", "url": "https://cdn.example/b.jpeg"},
+        ]
+    }
+    out = collect_image_only_formats(info)
+    assert len(out) == 2

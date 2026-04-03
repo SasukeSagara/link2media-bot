@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html as html_module
 import json
 import logging
@@ -25,11 +27,21 @@ TIKTOK_BROWSER_HEADERS: dict[str, str] = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/122.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "ru,en;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+    "Referer": "https://www.tiktok.com/",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
 }
 
-_TT_PHOTO_PATH_RE = re.compile(r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE)
+_TT_PHOTO_PATH_RE = re.compile(
+    r"^/@(?P<user>[^/]+)/photo/(?P<id>\d+)/?$", re.IGNORECASE
+)
 _TT_PHOTO_IN_PATH_RE = re.compile(r"/photo/(\d+)(?=[/?#]|$)", re.IGNORECASE)
+_TT_VIDEO_PATH_RE = re.compile(
+    r"^/@(?P<user>[^/]+)/video/(?P<id>\d+)/?$", re.IGNORECASE
+)
 
 
 def tiktok_photo_url_to_video_url(url: str) -> str:
@@ -80,8 +92,14 @@ def normalize_input_url(url: str) -> str:
                 p = urlparse(redirected.strip())
         except Exception:
             logger.debug("не удалось развернуть short TikTok URL: %s", url)
-    keep_q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in {"_r", "_t"}]
-    return urlunparse((p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(keep_q), ""))
+    keep_q = [
+        (k, v)
+        for k, v in parse_qsl(p.query, keep_blank_values=True)
+        if k not in {"_r", "_t"}
+    ]
+    return urlunparse(
+        (p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(keep_q), "")
+    )
 
 
 def is_tiktok_page_url(url: str) -> bool:
@@ -90,15 +108,120 @@ def is_tiktok_page_url(url: str) -> bool:
     return "tiktok.com" in u
 
 
-def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None:
-    """Сырой HTML страницы (для DOM video-desc и fallback photo)."""
-    try:
-        req = urllib.request.Request(url.strip(), headers=TIKTOK_BROWSER_HEADERS)
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
-    except (urllib.error.URLError, OSError, TimeoutError):
-        logger.debug("TikTok: не удалось загрузить HTML: %s", url, exc_info=True)
+def _b64_decode_loose(data: str) -> bytes:
+    """Декодирование base64 из атрибута class (как в yt-dlp TikTokIE)."""
+    s = (data or "").strip()
+    if not s:
+        raise ValueError("empty b64")
+    pad = (-len(s)) % 4
+    if pad:
+        s += "=" * pad
+    return base64.b64decode(s, validate=False)
+
+
+def _p_elem_class_by_id(html: str, elem_id: str) -> str | None:
+    eid = re.escape(elem_id)
+    pat1 = rf'<p\b[^>]*\bid=["\']{eid}["\'][^>]*\bclass=["\']([^"\']*)["\']'
+    pat2 = rf'<p\b[^>]*\bclass=["\']([^"\']*)["\'][^>]*\bid=["\']{eid}["\']'
+    for pat in (pat1, pat2):
+        m = re.search(pat, html, re.I | re.DOTALL)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def _solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
+    """
+    TikTok отдаёт страницу «Please wait…» + challenge в <p id=cs class=base64(json)>.
+    Алгоритм совпадает с yt_dlp.extractor.tiktok.TikTokBaseIE._solve_challenge_and_set_cookies.
+    """
+    if "Please wait..." not in webpage:
         return None
+    cs_b64 = _p_elem_class_by_id(webpage, "cs")
+    if not cs_b64:
+        return None
+    try:
+        raw = _b64_decode_loose(cs_b64)
+        challenge_data: Any = json.loads(raw.decode("utf-8"))
+    except (ValueError, json.JSONDecodeError, UnicodeDecodeError, OSError):
+        logger.debug("TikTok WAF: не разобрали payload в id=cs", exc_info=True)
+        return None
+    if not isinstance(challenge_data, dict):
+        return None
+    v = challenge_data.get("v")
+    if not isinstance(v, dict):
+        return None
+    a_raw = v.get("a")
+    c_raw = v.get("c")
+    if not isinstance(a_raw, str) or not isinstance(c_raw, str):
+        return None
+    try:
+        a_bytes = _b64_decode_loose(a_raw)
+        expected_digest = _b64_decode_loose(c_raw)
+    except (ValueError, OSError):
+        logger.debug("TikTok WAF: не декодировали v.a / v.c", exc_info=True)
+        return None
+    base_hash = hashlib.sha256(a_bytes)
+    solved = False
+    for i in range(1_000_001):
+        h = base_hash.copy()
+        h.update(str(i).encode())
+        if h.digest() == expected_digest:
+            challenge_data["d"] = base64.b64encode(str(i).encode()).decode()
+            solved = True
+            break
+    if not solved:
+        logger.warning("TikTok WAF: не удалось подобрать challenge (hash)")
+        return None
+    wci_name = _p_elem_class_by_id(webpage, "wci")
+    if not wci_name:
+        logger.warning("TikTok WAF: нет id=wci (имя cookie)")
+        return None
+    wci_value = base64.b64encode(
+        json.dumps(challenge_data, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    out: dict[str, str] = {wci_name: wci_value}
+    rci_name = _p_elem_class_by_id(webpage, "rci")
+    rci_val = _p_elem_class_by_id(webpage, "rs")
+    if rci_name and rci_val:
+        out[rci_name] = rci_val
+    return out
+
+
+def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None:
+    """Сырой HTML страницы (для DOM video-desc и fallback photo). При WAF — один retry с cookie."""
+
+    def _get(cookie_header: str | None) -> str | None:
+        h = {k: v for k, v in TIKTOK_BROWSER_HEADERS.items() if v}
+        if cookie_header:
+            h["Cookie"] = cookie_header
+        try:
+            req = urllib.request.Request(url.strip(), headers=h)
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                return resp.read().decode("utf-8", errors="ignore")
+        except (urllib.error.URLError, OSError, TimeoutError):
+            logger.debug("TikTok: не удалось загрузить HTML: %s", url, exc_info=True)
+            return None
+
+    body = _get(None)
+    if body is None:
+        return None
+    if "Please wait..." in body and "__UNIVERSAL_DATA_FOR_REHYDRATION__" not in body:
+        cookies = _solve_tiktok_waf_challenge_cookies(body)
+        if cookies:
+            ck = "; ".join(f"{k}={v}" for k, v in cookies.items())
+            retry = _get(ck)
+            if retry and len(retry) > len(body):
+                logger.info(
+                    "TikTok: повторный GET после WAF-challenge, байт %s → %s",
+                    len(body),
+                    len(retry),
+                )
+                return retry
+            if retry and "__UNIVERSAL_DATA_FOR_REHYDRATION__" in retry:
+                logger.info("TikTok: повторный GET после WAF-challenge (есть SSR)")
+                return retry
+    return body
 
 
 def build_video_meta_with_tiktok_page_html(
@@ -151,6 +274,92 @@ def _http_download_file(url: str, dest: Path, headers: dict[str, str]) -> None:
         raise last_err
 
 
+def _merge_slide_url_lists(primary: list[str], extra: list[str]) -> list[str]:
+    """Порядок: сначала primary, затем новые из extra; дедуп по полной строке URL."""
+    seen = set(primary)
+    out = list(primary)
+    for u in extra:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _fetch_identity(url: str) -> tuple[str, str, str]:
+    """Схема, хост без www, path — чтобы не дублировать запросы с разными query."""
+    try:
+        p = urlparse((url or "").strip())
+        host = (p.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = (p.path or "").rstrip("/")
+        return (p.scheme or "https", host, path)
+    except Exception:
+        return ("", "", "")
+
+
+def _tiktok_seo_canonical_url(html: str) -> str | None:
+    """Канонический URL из SSR (gallery-dl: без webapp.video-detail часто помогает повторный GET)."""
+    root = _extract_json_blob(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
+    if not root:
+        return None
+    scope = root.get("__DEFAULT_SCOPE__")
+    if not isinstance(scope, dict):
+        return None
+    seo = scope.get("seo.abtest")
+    if not isinstance(seo, dict):
+        return None
+    c = seo.get("canonical")
+    if isinstance(c, str) and c.strip().startswith("http"):
+        return c.strip()
+    return None
+
+
+def _tiktok_photo_alt_url_from_video_page_url(video_page_url: str) -> str | None:
+    """@user/video/id → @user/photo/id (тот же aweme) для добора SSR карусели."""
+    try:
+        p = urlparse((video_page_url or "").strip())
+    except Exception:
+        return None
+    if "tiktok.com" not in (p.netloc or "").lower():
+        return None
+    m = _TT_VIDEO_PATH_RE.match((p.path or "").rstrip("/"))
+    if not m:
+        return None
+    user, vid = m.group("user"), m.group("id")
+    new_path = f"/@{user}/photo/{vid}"
+    return urlunparse((p.scheme or "https", p.netloc, new_path, "", "", ""))
+
+
+def _photo_page_supplement_url(original_url: str, fetch_url: str) -> str | None:
+    """Для /photo/ — исходная ссылка; для /video/ — парный /photo/ с тем же id."""
+    if is_tiktok_photo_url(original_url):
+        return normalize_input_url(original_url.strip())
+    return _tiktok_photo_alt_url_from_video_page_url(fetch_url)
+
+
+def _pick_richest_html_for_meta(*chunks: str | None) -> str | None:
+    """Страница с подписью/DOM или тяжелее SSR — для build_video_meta_with_tiktok_page_html."""
+    nonempty = [h for h in chunks if h]
+    if not nonempty:
+        return None
+    markers = (
+        "webapp.video-detail",
+        "imagepost",
+        "swiper-slide",
+        "video-desc",
+        "photo-desc",
+        "desc-span-",
+    )
+    ranked = sorted(nonempty, key=len, reverse=True)
+    for m in markers:
+        ml = m.lower()
+        for h in ranked:
+            if ml in h.lower():
+                return h
+    return ranked[0]
+
+
 def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
     m = re.search(
         rf"<script[^>]*\bid=(?:\"|'){re.escape(script_id)}(?:\"|')[^>]*>(.*?)</script>",
@@ -169,8 +378,19 @@ def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
         return None
 
 
+# Корневой контейнер описания в веб-клиенте TikTok (фото и видео).
+_TIKTOK_DESC_ROOT_E2E = frozenset(
+    {
+        "video-desc",
+        "browse-video-desc",
+        "photo-desc",
+        "browse-photo-desc",
+    }
+)
+
+
 class _TikTokVideoDescDomParser(HTMLParser):
-    """Текст из div[data-e2e=video-desc]: <br> → \\n (как в браузере)."""
+    """Текст из div[data-e2e=video-desc|…]: <br> → \\n (как в браузере)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -180,7 +400,8 @@ class _TikTokVideoDescDomParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         ad = {str(k).lower(): (v if v is not None else "") for k, v in attrs}
-        if tag == "div" and ad.get("data-e2e") == "video-desc":
+        e2e = (ad.get("data-e2e") or "").strip().lower()
+        if tag == "div" and e2e in _TIKTOK_DESC_ROOT_E2E:
             self._active = True
             self._div_stack = 1
             return
@@ -205,10 +426,7 @@ class _TikTokVideoDescDomParser(HTMLParser):
             self._parts.append(data)
 
 
-def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
-    """Достаёт описание из разметки страницы (переносы как у <br> в DOM)."""
-    if not page_html or "video-desc" not in page_html:
-        return None
+def _extract_tiktok_video_desc_from_div(page_html: str) -> str | None:
     p = _TikTokVideoDescDomParser()
     try:
         p.feed(page_html)
@@ -224,6 +442,60 @@ def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
     return t.strip()
 
 
+_DESC_SPAN_RE = re.compile(
+    r'<span[^>]*\bdata-e2e=(?:"|\')desc-span-\d+(?:"|\')[^>]*>(.*?)</span>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _extract_tiktok_desc_from_desc_spans(page_html: str) -> str | None:
+    """Fallback: сегменты data-e2e=desc-span-N и <br> между ними → переносы строк."""
+    if "desc-span-" not in page_html.lower():
+        return None
+    pieces: list[str] = []
+    last_end = 0
+    is_first = True
+    for m in _DESC_SPAN_RE.finditer(page_html):
+        gap = page_html[last_end : m.start()]
+        if not is_first and re.search(r"<br\s*/?>", gap, re.I):
+            pieces.append("\n")
+        is_first = False
+        inner_html = m.group(1)
+        plain = html_module.unescape(re.sub(r"<[^>]+>", "", inner_html))
+        plain = plain.replace("\u00a0", " ")
+        pieces.append(plain)
+        last_end = m.end()
+    full = "".join(pieces)
+    full = re.sub(r"[ \t]+\n", "\n", full)
+    full = re.sub(r"\n{3,}", "\n\n", full)
+    full = full.strip()
+    return full or None
+
+
+def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
+    """Описание из DOM: контейнер video-desc / photo-desc или сегменты desc-span-*."""
+    if not page_html:
+        return None
+    low = page_html.lower()
+    if not any(
+        x in low
+        for x in (
+            "video-desc",
+            "browse-video-desc",
+            "photo-desc",
+            "browse-photo-desc",
+            "desc-span-",
+        )
+    ):
+        return None
+    from_div = _extract_tiktok_video_desc_from_div(page_html)
+    # desc-span ищется по всему HTML — на странице видео попадают подписи из рекомендаций;
+    # поэтому контейнер data-e2e=video-desc всегда приоритетнее, если там есть текст.
+    if from_div:
+        return from_div
+    return _extract_tiktok_desc_from_desc_spans(page_html)
+
+
 def _iter_dicts(node: Any) -> Any:
     if isinstance(node, dict):
         yield node
@@ -232,6 +504,196 @@ def _iter_dicts(node: Any) -> Any:
     elif isinstance(node, list):
         for v in node:
             yield from _iter_dicts(v)
+
+
+def _is_likely_tiktok_avatar_or_sticker_url(u: str) -> bool:
+    low = u.lower()
+    return (
+        "avatar" in low
+        or "aweme-avatar" in low
+        or "100x100" in low
+        or "shrink:" in low
+        or "tiktok-obj/image/tiktok" in low
+    )
+
+
+def _best_url_from_image_dict(img: dict) -> str | None:
+    """Один URL на элемент карусели: web отдаёт imageURL и/или displayImage (urlList / url_list)."""
+    if not isinstance(img, dict):
+        return None
+    direct = img.get("url") or img.get("downloadAddr") or img.get("playAddr")
+    if isinstance(direct, str) and direct.startswith("http"):
+        return direct
+    for key in (
+        "imageURL",
+        "displayImage",
+        "thumbnail",
+        "imageUrl",
+        "bitrateImage",
+        "dynamicCover",
+    ):
+        obj = img.get(key)
+        if not isinstance(obj, dict):
+            continue
+        for ul_key in ("urlList", "url_list"):
+            candidates = obj.get(ul_key)
+            if not isinstance(candidates, list):
+                continue
+            for u in candidates:
+                if isinstance(u, str) and u.startswith("http"):
+                    return u
+    return None
+
+
+def _iter_image_post_image_lists(blob: dict[str, Any]) -> Any:
+    """Все массивы images/imageInfos из каждого вложенного imagePost (SSR часто дублирует пост разной полноты)."""
+    for d in _iter_dicts(blob):
+        img_post = d.get("imagePost")
+        if not isinstance(img_post, dict):
+            continue
+        imgs = img_post.get("images") or img_post.get("imageInfos") or []
+        if isinstance(imgs, list) and imgs:
+            yield imgs
+
+
+def _best_url_from_srcset(srcset: str) -> str | None:
+    """Берём URL с максимальным width из srcset (или последний фрагмент)."""
+    best_u: str | None = None
+    best_w = -1
+    for part in (srcset or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        bits = part.split()
+        if not bits:
+            continue
+        u = bits[0].strip()
+        w = -1
+        for b in bits[1:]:
+            if b.endswith("w"):
+                try:
+                    w = max(w, int(b[:-1]))
+                except ValueError:
+                    pass
+        if w >= best_w:
+            best_w = w
+            best_u = u
+    return best_u
+
+
+def _img_url_from_slide_attrs(ad: dict[str, str]) -> str | None:
+    for key in ("src", "data-src", "data-echo", "data-original"):
+        v = (ad.get(key) or "").strip()
+        if v.startswith("//"):
+            return "https:" + v
+        if v.startswith("http"):
+            return v
+    ss = (ad.get("srcset") or "").strip()
+    if ss:
+        u = _best_url_from_srcset(ss)
+        if u:
+            if u.startswith("//"):
+                return "https:" + u
+            if u.startswith("http"):
+                return u
+    return None
+
+
+def _looks_like_tiktok_slide_cdn_url(u: str) -> bool:
+    if not u.startswith("http"):
+        return False
+    if _is_likely_tiktok_avatar_or_sticker_url(u):
+        return False
+    try:
+        host = (urlparse(u).netloc or "").lower()
+    except Exception:
+        return False
+    if not any(
+        x in host
+        for x in (
+            "tiktokcdn",
+            "tiktokcdn-us",
+            "ttwstatic",
+            "ibytedtos",
+            "byteoversea",
+            "tiktok",
+        )
+    ):
+        return False
+    return bool(re.search(r"\.(jpe?g|webp|png)(\?|$)", u, re.I))
+
+
+class _SwiperSlideImgParser(HTMLParser):
+    """URL из <div class=swiper-slide> + <img> (без swiper-slide-duplicate — loop Swiper)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.urls: list[str] = []
+        self._in_slide = False
+        self._div_depth = 0
+        self._got_img = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        ad = {str(k).lower(): (v if v is not None else "") for k, v in attrs}
+        classes = (ad.get("class") or "").lower()
+        if (
+            tag == "div"
+            and "swiper-slide" in classes
+            and "swiper-slide-duplicate" not in classes
+        ):
+            self._in_slide = True
+            self._div_depth = 1
+            self._got_img = False
+            return
+        if self._in_slide:
+            if tag == "div":
+                self._div_depth += 1
+            if not self._got_img and tag in ("img", "source"):
+                u = _img_url_from_slide_attrs(ad)
+                if u and _looks_like_tiktok_slide_cdn_url(u):
+                    self.urls.append(html_module.unescape(u))
+                    self._got_img = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._in_slide:
+            return
+        if tag == "div":
+            self._div_depth -= 1
+            if self._div_depth <= 0:
+                self._in_slide = False
+                self._div_depth = 0
+
+
+def _extract_swiper_slide_image_urls(page_html: str) -> list[str]:
+    if "swiper-slide" not in page_html.lower():
+        return []
+    p = _SwiperSlideImgParser()
+    try:
+        p.feed(page_html)
+        p.close()
+    except Exception:
+        logger.debug("разбор swiper-slide для TikTok photo не удался", exc_info=True)
+        return []
+    return p.urls
+
+
+_PHOTOMODE_ESCAPED_RE = re.compile(
+    r'https:\\/\\/[^"\\]+?(?:photomode|tplv-photomode)[^"\\]+?\.(?:jpe?g|webp)',
+    re.IGNORECASE,
+)
+_PHOTOMODE_PLAIN_RE = re.compile(
+    r"https://[^\s\"'<>]+?(?:photomode|tplv-photomode)[^\s\"'<>]+?\.(?:jpe?g|webp)(?:\?[^\s\"'<>]*)?",
+    re.IGNORECASE,
+)
+# Вариант без подстроки photomode: tos-*-i-photomode-* в пути (короткий сегмент перед файлом).
+_TIKTOK_PHOTO_TOS_PLAIN_RE = re.compile(
+    r"https://[^\s\"'<>]+?/tos-[^/\s\"'<>]+?-photomode-[^/\s\"'<>]+?/[^\s\"'<>]+?\.(?:jpe?g|webp)(?:\?[^\s\"'<>]*)?",
+    re.IGNORECASE,
+)
+_TIKTOK_PHOTO_TOS_ESCAPED_RE = re.compile(
+    r'https:\\/\\/[^"\\]+?/tos-[^"\\/]+?-photomode-[^"\\/]+?/[^"\\]+?\.(?:jpe?g|webp)',
+    re.IGNORECASE,
+)
 
 
 def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str | None]:
@@ -244,28 +706,29 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
     image_urls: list[str] = []
     desc: str | None = None
     uploader: str | None = None
-    seen: set[str] = set()
+    # Как в 1467a4e: дедуп только по полной строке URL. Дедуп по path ломал карусели
+    # (разные слайды с одинаковым path и разными query / зеркала CDN).
+    seen_urls: set[str] = set()
+
+    def add_slide_url(u: str) -> None:
+        if not u.startswith("http") or u in seen_urls:
+            return
+        if _is_likely_tiktok_avatar_or_sticker_url(u):
+            return
+        seen_urls.add(u)
+        image_urls.append(u)
 
     for blob in blobs:
+        for imgs in _iter_image_post_image_lists(blob):
+            for img in imgs:
+                if isinstance(img, str) and img.startswith("http"):
+                    add_slide_url(img)
+                    continue
+                u = _best_url_from_image_dict(img) if isinstance(img, dict) else None
+                if u:
+                    add_slide_url(u)
+
         for d in _iter_dicts(blob):
-            img_post = d.get("imagePost")
-            if isinstance(img_post, dict):
-                imgs = img_post.get("images") or []
-                if isinstance(imgs, list):
-                    for img in imgs:
-                        if not isinstance(img, dict):
-                            continue
-                        url_obj = img.get("imageURL") or {}
-                        if not isinstance(url_obj, dict):
-                            continue
-                        candidates = url_obj.get("urlList") or []
-                        if not isinstance(candidates, list):
-                            continue
-                        for u in candidates:
-                            if isinstance(u, str) and u.startswith("http") and u not in seen:
-                                seen.add(u)
-                                image_urls.append(u)
-                                break
             if not desc:
                 v = d.get("desc") or d.get("description")
                 if isinstance(v, str) and v.strip():
@@ -275,6 +738,25 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
                 if isinstance(v, str) and v.strip():
                     uploader = v.strip()
 
+    for c in _PHOTOMODE_ESCAPED_RE.findall(html):
+        u = c.replace("\\/", "/").replace("\\u002F", "/")
+        if u.startswith("https://"):
+            add_slide_url(u)
+
+    for u in _PHOTOMODE_PLAIN_RE.findall(html):
+        add_slide_url(u)
+
+    for c in _TIKTOK_PHOTO_TOS_ESCAPED_RE.findall(html):
+        u = c.replace("\\/", "/").replace("\\u002F", "/")
+        if u.startswith("https://"):
+            add_slide_url(u)
+
+    for u in _TIKTOK_PHOTO_TOS_PLAIN_RE.findall(html):
+        add_slide_url(u)
+
+    for u in _extract_swiper_slide_image_urls(html):
+        add_slide_url(u)
+
     if not image_urls:
         escaped_candidates = re.findall(
             r'https:\\/\\/[^"\\]+(?:jpe?g|png|webp)(?:\\u002F[^"\\]*)?',
@@ -283,9 +765,10 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
         )
         for c in escaped_candidates:
             u = c.replace("\\/", "/").replace("\\u002F", "/")
-            if u.startswith("https://") and u not in seen:
-                seen.add(u)
-                image_urls.append(u)
+            if u.startswith("https://") and not _is_likely_tiktok_avatar_or_sticker_url(
+                u
+            ):
+                add_slide_url(u)
 
     if not image_urls:
         direct_candidates = re.findall(
@@ -294,9 +777,8 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
             re.IGNORECASE,
         )
         for u in direct_candidates:
-            if u not in seen:
-                seen.add(u)
-                image_urls.append(u)
+            if not _is_likely_tiktok_avatar_or_sticker_url(u):
+                add_slide_url(u)
 
     if not image_urls:
         for pat in (
@@ -316,7 +798,9 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
     return image_urls, desc, uploader
 
 
-def _extract_tiktok_oembed(url: str, headers: dict[str, str]) -> tuple[str | None, str | None]:
+def _extract_tiktok_oembed(
+    url: str, headers: dict[str, str]
+) -> tuple[str | None, str | None]:
     try:
         oembed_url = "https://www.tiktok.com/oembed?url=" + quote_plus(url)
         req = urllib.request.Request(oembed_url, headers=headers)
@@ -333,18 +817,104 @@ def _extract_tiktok_oembed(url: str, headers: dict[str, str]) -> tuple[str | Non
         return None, None
 
 
+def tiktok_oembed_title(url: str) -> str | None:
+    """Поле title из oEmbed TikTok (часто совпадает с подписью к посту)."""
+    raw = normalize_input_url((url or "").strip())
+    if not raw:
+        return None
+    _, title = _extract_tiktok_oembed(raw, TIKTOK_BROWSER_HEADERS)
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    return None
+
+
+def tiktok_caption_from_page_or_oembed(url: str) -> str | None:
+    """
+    Текст подписи без yt-dlp: DOM страницы или oEmbed.
+    Нужен при cache hit в чате, когда file_id уже есть, а описание не сохранялось.
+    """
+    raw = normalize_input_url((url or "").strip())
+    if not raw or not is_tiktok_page_url(raw):
+        return None
+    ph = fetch_tiktok_page_html(raw)
+    if ph:
+        vm = build_video_meta_with_tiktok_page_html(
+            {"title": "", "description": "", "uploader": ""},
+            ph,
+        )
+        if (vm.caption or "").strip():
+            return vm.caption
+    ot = tiktok_oembed_title(raw)
+    if ot:
+        return build_video_meta({"title": "", "description": ot, "uploader": ""}).caption
+    return None
+
+
 def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], VideoMeta]:
     fetch_url = tiktok_photo_url_to_video_url(url)
     if fetch_url != url:
         logger.info(
             "TikTok photo: загружаем HTML как /video/ (тот же id), в SSR для /photo/ нет imagePost"
         )
-    html = fetch_tiktok_page_html(fetch_url)
-    if not html:
+
+    html_primary = fetch_tiktok_page_html(fetch_url)
+    html_for_meta: list[str | None] = [html_primary]
+    if not html_primary:
         logger.error("не удалось загрузить TikTok photo-страницу")
         return [], VideoMeta.fallback()
 
-    urls, desc, uploader = _extract_tiktok_photo_media(html)
+    urls, desc, uploader = _extract_tiktok_photo_media(html_primary)
+    tried: set[tuple[str, str, str]] = {_fetch_identity(fetch_url)}
+
+    # Повторный GET по canonical из SSR (паттерн gallery-dl): другой путь/хост → полнее webapp.video-detail.
+    canon = _tiktok_seo_canonical_url(html_primary)
+    if canon:
+        canon_norm = normalize_input_url(canon)
+        canon_fetch = (
+            tiktok_photo_url_to_video_url(canon_norm)
+            if is_tiktok_photo_url(canon_norm)
+            else canon_norm
+        )
+        cid = _fetch_identity(canon_fetch)
+        if cid not in tried:
+            tried.add(cid)
+            html_canon = fetch_tiktok_page_html(canon_fetch)
+            if html_canon:
+                html_for_meta.append(html_canon)
+                u_canon, d_canon, up_canon = _extract_tiktok_photo_media(html_canon)
+                merged = _merge_slide_url_lists(urls, u_canon)
+                if len(merged) > len(urls):
+                    logger.info(
+                        "TikTok photo: добор по seo.abtest.canonical, слайдов %s → %s",
+                        len(urls),
+                        len(merged),
+                    )
+                urls = merged
+                desc = desc or d_canon
+                uploader = uploader or up_canon
+
+    # Мало кадров: исходный /photo/ или пара @user/photo/id для ссылки /video/.
+    if len(urls) <= 1:
+        supp = _photo_page_supplement_url(url, fetch_url)
+        if supp:
+            sid = _fetch_identity(supp)
+            if sid not in tried:
+                tried.add(sid)
+                html_supp = fetch_tiktok_page_html(supp)
+                if html_supp:
+                    html_for_meta.append(html_supp)
+                    u_supp, d_supp, up_supp = _extract_tiktok_photo_media(html_supp)
+                    merged = _merge_slide_url_lists(urls, u_supp)
+                    if len(merged) > len(urls):
+                        logger.info(
+                            "TikTok photo: добор HTML страницы /photo/, слайдов %s → %s",
+                            len(urls),
+                            len(merged),
+                        )
+                    urls = merged
+                    desc = desc or d_supp
+                    uploader = uploader or up_supp
+
     if not urls:
         thumb, title = _extract_tiktok_oembed(fetch_url, TIKTOK_BROWSER_HEADERS)
         if thumb:
@@ -356,13 +926,14 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
         return [], VideoMeta.fallback()
 
     logger.info("TikTok photo fallback: найдено изображений: %s", len(urls))
+    meta_html = _pick_richest_html_for_meta(*html_for_meta)
     meta = build_video_meta_with_tiktok_page_html(
         {
             "title": (desc or "").strip(),
             "description": (desc or "").strip(),
             "uploader": (uploader or "").strip(),
         },
-        html,
+        meta_html,
     )
 
     paths: list[Path] = []

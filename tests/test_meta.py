@@ -32,3 +32,18 @@ def test_build_video_meta_prefers_description_first_line_for_title() -> None:
     assert meta.title == "Мой заголовок"
     assert meta.description is not None
     assert meta.caption is not None
+
+
+def test_build_video_meta_restores_checklist_and_cta_newlines() -> None:
+    """Плоский desc из API: чеклист ✔️ и блоки «? 👇 Comment» / «! 📩» разбиваем по строкам."""
+    flat = (
+        "Intro line with colors ⚫ ✔️ First bullet ✔️ Second bullet "
+        "Which color fits best? 👇 Comment below! 📩 DM us"
+    )
+    meta = build_video_meta({"title": "t", "description": flat, "uploader": "u"})
+    assert meta.caption is not None
+    assert meta.caption.count("\n") >= 2
+    assert "✔️ First" in meta.caption
+    assert "👇" in meta.caption
+    assert "Comment below" in meta.caption
+    assert "📩" in meta.caption

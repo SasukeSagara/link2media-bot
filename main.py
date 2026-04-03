@@ -46,6 +46,19 @@ class _JobIdFilter(logging.Filter):
         return True
 
 
+class _DemoteTelegramBotApiHttpxFilter(logging.Filter):
+    """INFO httpx об успешных вызовах Bot API (polling, send*, deleteMessage, …) → DEBUG."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != "httpx" or record.levelno != logging.INFO:
+            return True
+        msg = record.getMessage()
+        if "api.telegram.org" in msg and " 200 " in msg:
+            record.levelno = logging.DEBUG
+            record.levelname = logging.getLevelName(logging.DEBUG)
+        return True
+
+
 def _setup_logging(level_name: str) -> None:
     level = getattr(logging, level_name.upper(), logging.INFO)
     logging.basicConfig(
@@ -53,8 +66,10 @@ def _setup_logging(level_name: str) -> None:
         level=level,
     )
     job_filter = _JobIdFilter()
+    tg_api_filter = _DemoteTelegramBotApiHttpxFilter()
     for h in logging.getLogger().handlers:
         h.addFilter(job_filter)
+        h.addFilter(tg_api_filter)
 
 
 def main() -> None:
