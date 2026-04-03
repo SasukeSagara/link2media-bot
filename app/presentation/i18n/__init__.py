@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.application.errors import (
+    CircuitOpenError,
     DownloadError,
     DownloadTimeoutError,
     ExtractionError,
@@ -16,6 +17,7 @@ from app.application.errors import (
     QueueOverloadedError,
     QueueStoppedError,
     SourceUnsupportedError,
+    UserPendingLimitError,
 )
 
 _LOCALES_DIR = Path(__file__).resolve().parent / "locales"
@@ -134,6 +136,10 @@ def map_download_error_to_message(exc: Exception, locale: str) -> str:
         return t(locale, "err_source_unsupported")
     if isinstance(exc, FileTooLargeError):
         return t(locale, "err_file_too_large_dl")
+    if isinstance(exc, UserPendingLimitError):
+        return t(locale, "err_user_pending_limit")
+    if isinstance(exc, CircuitOpenError):
+        return t(locale, "err_circuit_open")
     if isinstance(exc, ExtractionError):
         return t(locale, "err_extraction")
     if isinstance(exc, DownloadError):

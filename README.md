@@ -143,7 +143,7 @@ flowchart TD
 - Архитектура: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Конфигурация: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)
 - Разработка: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
-- Roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md)
+- История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 - Security policy: [`SECURITY.md`](SECURITY.md)
 - Как контрибьютить: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 

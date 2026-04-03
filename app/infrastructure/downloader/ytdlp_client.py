@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +19,50 @@ from app.domain.policies import collect_image_only_formats
 from app.domain.video_meta import VideoMeta, build_video_meta
 
 logger = logging.getLogger(__name__)
+
+
+class YtDlpCircuitOpenError(Exception):
+    """Circuit breaker: слишком много неудачных extract подряд."""
+
+
+_CIRCUIT_LOCK = threading.Lock()
+_CIRCUIT_FAILURE_STREAK = 0
+_CIRCUIT_OPEN_UNTIL = 0.0
+
+
+def _circuit_check() -> None:
+    settings = get_settings()
+    if settings.circuit_breaker_threshold <= 0:
+        return
+    now = time.monotonic()
+    with _CIRCUIT_LOCK:
+        if now < _CIRCUIT_OPEN_UNTIL:
+            raise YtDlpCircuitOpenError()
+
+
+def _circuit_on_success() -> None:
+    global _CIRCUIT_FAILURE_STREAK
+    with _CIRCUIT_LOCK:
+        _CIRCUIT_FAILURE_STREAK = 0
+
+
+def _circuit_on_extract_failed() -> None:
+    global _CIRCUIT_FAILURE_STREAK, _CIRCUIT_OPEN_UNTIL
+    settings = get_settings()
+    thr = settings.circuit_breaker_threshold
+    if thr <= 0:
+        return
+    with _CIRCUIT_LOCK:
+        _CIRCUIT_FAILURE_STREAK += 1
+        if _CIRCUIT_FAILURE_STREAK >= thr:
+            _CIRCUIT_OPEN_UNTIL = time.monotonic() + settings.circuit_breaker_cooldown_sec
+            _CIRCUIT_FAILURE_STREAK = 0
+            logger.warning(
+                "yt-dlp circuit open for %.0fs after %s failures",
+                settings.circuit_breaker_cooldown_sec,
+                thr,
+            )
+
 
 YDL_OPTS_BASE: dict[str, Any] = {
     "quiet": True,
@@ -66,11 +111,14 @@ def has_ffmpeg() -> bool:
 
 def extract_info(url: str) -> dict[str, Any] | None:
     settings = get_settings()
+    _circuit_check()
     last_err: Exception | None = None
     for attempt in range(1, settings.network_retry_attempts + 1):
         try:
             with yt_dlp.YoutubeDL({**YDL_OPTS_BASE}) as ydl:
-                return ydl.extract_info(url, download=False)
+                info = ydl.extract_info(url, download=False)
+                _circuit_on_success()
+                return info
         except YtDlpDownloadError as e:
             last_err = e
             text = str(e).lower()
@@ -86,6 +134,7 @@ def extract_info(url: str) -> dict[str, Any] | None:
         if attempt < settings.network_retry_attempts:
             time.sleep(settings.network_retry_base_delay_sec * attempt)
     if last_err:
+        _circuit_on_extract_failed()
         raise last_err
     return None
 

@@ -1,0 +1,66 @@
+"""Нормализация URL для ключа кэша."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+# Частые трекинг-параметры (не влияют на ресурс).
+_STRIP_QUERY_KEYS = frozenset(
+    k.lower()
+    for k in (
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_content",
+        "utm_term",
+        "fbclid",
+        "gclid",
+        "mc_cid",
+        "mc_eid",
+        "_ga",
+        "igshid",
+    )
+)
+
+
+def canonical_media_url(url: str) -> str:
+    raw = url.strip()
+    if not raw:
+        return raw
+    p = urlparse(raw)
+    if not p.scheme:
+        p = urlparse("https://" + raw)
+    netloc = (p.netloc or "").lower()
+    if netloc.startswith("www."):
+        netloc = netloc[4:]
+    path = p.path or ""
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/")
+    q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k.lower() not in _STRIP_QUERY_KEYS]
+    q.sort(key=lambda x: x[0].lower())
+    new_query = urlencode(q)
+    return urlunparse((p.scheme.lower(), netloc, path, "", new_query, ""))
+
+
+def media_url_fingerprint(url: str) -> str:
+    """SHA-256 hex канонического URL."""
+    c = canonical_media_url(url)
+    return hashlib.sha256(c.encode("utf-8")).hexdigest()
+
+
+def text_may_contain_incomplete_link(text: str) -> bool:
+    """Эвристика «похоже на обрывок ссылки» для подсказки пользователю."""
+    s = text.strip().lower()
+    if not s:
+        return False
+    if re.search(r"\bhttps?://", s):
+        return True
+    if "www." in s and "." in s:
+        return True
+    if "tiktok.com" in s or "vm.tiktok.com" in s or "vt.tiktok.com" in s:
+        return True
+    if "instagram.com" in s or "youtu.be" in s or "youtube.com" in s:
+        return True
+    return False

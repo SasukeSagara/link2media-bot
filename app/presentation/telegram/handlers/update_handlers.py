@@ -8,9 +8,13 @@ from telegram.ext import ContextTypes
 
 from app.access import deny_inline_answer, deny_message, is_user_allowed
 from app.config import get_settings
+from app.infrastructure.media_cache.canonical import text_may_contain_incomplete_link
 from app.presentation.i18n import effective_locale_for_telegram_user, t
 from app.presentation.telegram.download_flow import run_chat_url_flow, run_inline_query_flow
-from app.presentation.telegram.delivery import answer_inline_empty_query
+from app.presentation.telegram.delivery import (
+    answer_inline_empty_query,
+    answer_inline_user_error_message,
+)
 from app.infrastructure.sources import resolve_url_from_text
 
 from .common import prefs_service, resolve_locale
@@ -58,6 +62,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     resolved = resolve_url_from_text(msg.text)
     if not resolved:
+        s = get_settings()
+        if s.hint_on_suspicious_url_text and text_may_contain_incomplete_link(msg.text):
+            loc = (
+                resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+                if uid is not None
+                else effective_locale_for_telegram_user(tg_locale)
+            )
+            await msg.reply_text(t(loc, "hint_send_full_link"))
         return
     url, source = resolved
 
@@ -65,6 +77,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if uid is None:
         return
     locale = resolve_locale(context, user_id=uid, telegram_language_code=tg_locale)
+    rl = context.bot_data.get("rate_limiter")
+    if rl is not None and not await rl.allow(uid):
+        await msg.reply_text(t(locale, "err_rate_limited"))
+        return
     await run_chat_url_flow(
         context,
         msg=msg,
@@ -96,6 +112,14 @@ async def on_inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     url, source = resolved
+    rl = context.bot_data.get("rate_limiter")
+    if rl is not None and not await rl.allow(uid):
+        await answer_inline_user_error_message(
+            q,
+            error_message=t(locale, "err_rate_limited"),
+            locale=locale,
+        )
+        return
     await run_inline_query_flow(
         context,
         q=q,

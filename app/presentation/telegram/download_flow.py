@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from telegram import InlineQuery, Message, ReplyParameters
@@ -14,8 +15,10 @@ from app.application.errors import (
     DownloadError,
     DownloadTimeoutError,
     FileTooLargeError,
+    download_error_metric_reason,
 )
 from app.config import get_settings
+from app.infrastructure.observability.metrics import record_user_download_outcome
 from app.domain.user_preferences import EffectiveUserPreferences
 from app.infrastructure.queue import DownloadQueue
 from app.infrastructure.sources.base import MediaSource
@@ -25,14 +28,17 @@ from app.presentation.telegram.caption import (
     overflow_caption_separate_from_user_message,
     send_caption_reply_to,
 )
+from app.infrastructure.media_cache import media_url_fingerprint
 from app.presentation.telegram.delivery import (
     answer_inline_cached_video,
     answer_inline_download_failed,
     answer_inline_gallery_hint,
     answer_inline_timeout,
     answer_inline_unavailable,
+    answer_inline_user_error_message,
     answer_inline_video_too_large,
     send_gallery_to_message,
+    try_deliver_cached_video_chat,
     upload_video_to_cache_or_user,
     upload_video_note_to_cache_or_user,
 )
@@ -41,6 +47,18 @@ from app.presentation.i18n import map_download_error_to_message, t
 from app.presentation.telegram.video_note import prepare_video_note
 
 logger = logging.getLogger(__name__)
+
+
+def _put_media_cache(
+    repo: object | None,
+    url: str,
+    pipeline_version: str,
+    profile: str,
+    file_ids: tuple[str, ...],
+) -> None:
+    if repo is None or not file_ids:
+        return
+    repo.put(media_url_fingerprint(url), profile, pipeline_version, file_ids)
 
 
 async def run_chat_url_flow(
@@ -55,14 +73,58 @@ async def run_chat_url_flow(
     dq: DownloadQueue = context.bot_data["download_queue"]
     service = DownloadService(dq)
 
-    try:
-        result = await service.download(source, url, inline=False)
-    except DownloadError as e:
-        await msg.reply_text(map_download_error_to_message(e, locale))
-        return
+    t0 = time.monotonic()
+    recorded = False
+
+    def _flow_done(success: bool, reason: str) -> None:
+        nonlocal recorded
+        if recorded:
+            return
+        recorded = True
+        record_user_download_outcome(
+            flow="chat",
+            success=success,
+            reason=reason,
+            duration_sec=time.monotonic() - t0,
+        )
 
     prefs = prefs_service(context).get_effective(user_id)
     s = get_settings()
+    repo = context.bot_data.get("media_cache_repository")
+    pv = s.media_cache_pipeline_version
+    if repo is not None:
+        h = media_url_fingerprint(url)
+        cached = repo.get(h, "video", pv)
+        if cached and len(cached) == 1:
+            caption_payload = build_caption_payload(
+                base_caption=None,
+                include_original_link=prefs.send_original_caption and s.send_original_link,
+                original_url=url,
+                link_text=t(locale, "original_link_text"),
+                locale=locale,
+            )
+            standalone = overflow_caption_separate_from_user_message(caption_payload)
+            sent = await try_deliver_cached_video_chat(
+                msg,
+                cached[0],
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                standalone=standalone,
+            )
+            if sent is not None:
+                await send_caption_reply_to(sent, caption_payload)
+                await delete_user_link_message(msg)
+                _flow_done(True, "cache_hit")
+                return
+            repo.delete(h, "video", pv)
+
+    try:
+        result = await service.download(source, url, inline=False, user_id=user_id)
+    except DownloadError as e:
+        await msg.reply_text(map_download_error_to_message(e, locale))
+        _flow_done(False, download_error_metric_reason(e))
+        return
+
     prepared = service.prepare_message_result(
         result,
         send_original_caption=prefs.send_original_caption,
@@ -79,6 +141,7 @@ async def run_chat_url_flow(
         try:
             if not prepared.gallery_paths:
                 await msg.reply_text(t(locale, "gallery_too_heavy"))
+                _flow_done(False, "gallery_empty")
                 return
             sent = await send_gallery_to_message(
                 msg,
@@ -91,6 +154,9 @@ async def run_chat_url_flow(
             if sent is not None:
                 await send_caption_reply_to(sent, caption_payload)
                 await delete_user_link_message(msg)
+                _flow_done(True, "ok")
+            else:
+                _flow_done(False, "gallery_delivery_failed")
         finally:
             service.cleanup_result(result)
         return
@@ -98,6 +164,7 @@ async def run_chat_url_flow(
     path = prepared.video_path
     if not path:
         await msg.reply_text(t(locale, "download_failed"))
+        _flow_done(False, "no_media")
         return
     try:
         service.validate_video_size(path)
@@ -158,6 +225,15 @@ async def run_chat_url_flow(
                         )
                 await send_caption_reply_to(sent_fb, fb_payload)
                 await delete_user_link_message(msg)
+                if sent_fb.video:
+                    _put_media_cache(
+                        repo,
+                        url,
+                        pv,
+                        "video_note_fallback_video",
+                        (sent_fb.video.file_id,),
+                    )
+                _flow_done(True, "ok")
             finally:
                 if video_note_path and video_note_path != path:
                     try:
@@ -173,6 +249,15 @@ async def run_chat_url_flow(
                     )
                 await send_caption_reply_to(sent_note, vn_payload)
                 await delete_user_link_message(msg)
+                if sent_note.video_note:
+                    _put_media_cache(
+                        repo,
+                        url,
+                        pv,
+                        "video_note",
+                        (sent_note.video_note.file_id,),
+                    )
+                _flow_done(True, "ok")
         else:
             caption_payload = build_caption_payload(
                 base_caption=prepared.caption,
@@ -200,9 +285,15 @@ async def run_chat_url_flow(
                     )
             await send_caption_reply_to(sent_v, caption_payload)
             await delete_user_link_message(msg)
+            if sent_v.video:
+                _put_media_cache(repo, url, pv, "video", (sent_v.video.file_id,))
+            _flow_done(True, "ok")
     except FileTooLargeError:
         await msg.reply_text(t(locale, "file_too_large"))
+        _flow_done(False, FileTooLargeError.metric_reason)
     finally:
+        if not recorded:
+            _flow_done(False, "aborted")
         service.cleanup_result(result)
 
 
@@ -218,27 +309,54 @@ async def run_inline_query_flow(
     dq: DownloadQueue = context.bot_data["download_queue"]
     service = DownloadService(dq)
 
+    t0 = time.monotonic()
+    recorded = False
+
+    def _flow_done(success: bool, reason: str) -> None:
+        nonlocal recorded
+        if recorded:
+            return
+        recorded = True
+        record_user_download_outcome(
+            flow="inline",
+            success=success,
+            reason=reason,
+            duration_sec=time.monotonic() - t0,
+        )
+
     try:
         result = await service.download_with_timeout(
             source,
             url,
             inline=True,
             timeout_sec=get_settings().inline_timeout_sec,
+            user_id=q.from_user.id,
         )
     except DownloadTimeoutError:
         await answer_inline_timeout(q, url, locale=locale)
+        _flow_done(False, DownloadTimeoutError.metric_reason)
+        return
+    except DownloadError as e:
+        await answer_inline_user_error_message(
+            q,
+            error_message=map_download_error_to_message(e, locale),
+            locale=locale,
+        )
+        _flow_done(False, download_error_metric_reason(e))
         return
 
     if result.kind == "gallery":
         service.cleanup_result(result)
         n = len(result.gallery_paths)
         await answer_inline_gallery_hint(q, url, n, locale=locale)
+        _flow_done(True, "inline_gallery_hint")
         return
 
     path = result.video_path
     meta = result.meta
     if not path:
         await answer_inline_download_failed(q, url, locale=locale)
+        _flow_done(False, "no_media")
         return
 
     cache_id = get_settings().cache_chat_id
@@ -249,6 +367,7 @@ async def run_inline_query_flow(
             service.validate_video_size(path)
         except FileTooLargeError:
             await answer_inline_video_too_large(q, url, locale=locale)
+            _flow_done(False, FileTooLargeError.metric_reason)
             return
 
         file_id: str | None = None
@@ -274,6 +393,7 @@ async def run_inline_query_flow(
             )
         if file_id is None:
             await answer_inline_unavailable(q, url, locale=locale)
+            _flow_done(False, "inline_unavailable")
             return
 
         s = get_settings()
@@ -294,6 +414,7 @@ async def run_inline_query_flow(
                 caption_entities=caption_payload.entities,
                 locale=locale,
             )
+            _flow_done(True, "ok")
         except TelegramError:
             if not used_video_note_file_id:
                 raise
@@ -305,6 +426,7 @@ async def run_inline_query_flow(
             )
             if fallback_file_id is None:
                 await answer_inline_unavailable(q, url, locale=locale)
+                _flow_done(False, "inline_unavailable")
                 return
             await answer_inline_cached_video(
                 q,
@@ -315,6 +437,7 @@ async def run_inline_query_flow(
                 caption_entities=caption_payload.entities,
                 locale=locale,
             )
+            _flow_done(True, "ok")
         finally:
             if prepared_inline_note_path and prepared_inline_note_path != path:
                 try:
@@ -322,4 +445,6 @@ async def run_inline_query_flow(
                 except OSError:
                     pass
     finally:
+        if not recorded:
+            _flow_done(False, "aborted")
         service.cleanup_result(result)

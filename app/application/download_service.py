@@ -13,6 +13,7 @@ from yt_dlp.utils import DownloadError as YtDlpDownloadError
 
 from app.application.context import set_current_job_id
 from app.application.errors import (
+    CircuitOpenError,
     DownloadTimeoutError,
     ExtractionError,
     FileTooLargeError,
@@ -20,7 +21,10 @@ from app.application.errors import (
     QueueOverloadedError,
     QueueStoppedError,
     SourceUnsupportedError,
+    UserPendingLimitError,
 )
+from app.infrastructure.downloader.ytdlp_client import YtDlpCircuitOpenError
+from app.infrastructure.queue.exceptions import UserPendingLimitExceeded
 from app.config import get_settings
 from app.domain.download_result import DownloadResult
 from app.infrastructure.queue import DownloadQueue
@@ -47,6 +51,8 @@ class DownloadService:
 
     @staticmethod
     def _classify_download_exception(exc: Exception) -> Exception:
+        if isinstance(exc, YtDlpCircuitOpenError):
+            return CircuitOpenError()
         if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError)):
             return NetworkError()
         if isinstance(exc, YtDlpDownloadError):
@@ -58,7 +64,14 @@ class DownloadService:
             return ExtractionError()
         return ExtractionError()
 
-    async def download(self, source: MediaSource, url: str, *, inline: bool) -> DownloadResult:
+    async def download(
+        self,
+        source: MediaSource,
+        url: str,
+        *,
+        inline: bool,
+        user_id: int | None = None,
+    ) -> DownloadResult:
         job_id = uuid.uuid4().hex[:12]
 
         def _job() -> DownloadResult:
@@ -70,11 +83,13 @@ class DownloadService:
 
         try:
             logger.info("download start source=%s inline=%s job=%s", source.name, inline, job_id)
-            result = await self._queue.submit(_job, job_id=job_id)
+            result = await self._queue.submit(_job, job_id=job_id, user_id=user_id)
             logger.info("download done source=%s kind=%s job=%s", source.name, result.kind, job_id)
             return result
         except asyncio.TimeoutError as e:
             raise DownloadTimeoutError() from e
+        except UserPendingLimitExceeded as e:
+            raise UserPendingLimitError() from e
         except OverflowError as e:
             raise QueueOverloadedError() from e
         except RuntimeError as e:
@@ -94,10 +109,11 @@ class DownloadService:
         *,
         inline: bool,
         timeout_sec: float,
+        user_id: int | None = None,
     ) -> DownloadResult:
         try:
             return await asyncio.wait_for(
-                self.download(source, url, inline=inline),
+                self.download(source, url, inline=inline, user_id=user_id),
                 timeout=timeout_sec,
             )
         except asyncio.TimeoutError as e:

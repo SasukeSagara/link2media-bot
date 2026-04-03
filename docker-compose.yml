@@ -5,6 +5,20 @@ services:
       args:
         INSTALL_FFMPEG: ${INSTALL_FFMPEG:-true}
     restart: unless-stopped
+    ports:
+      - "${METRICS_HTTP_PORT:-9090}:9090"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9090/ready', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 45s
     # Переменные подставляются из .env рядом с compose (docker compose подхватывает сам)
     environment:
       INSTALL_FFMPEG: ${INSTALL_FFMPEG:-true}
@@ -28,6 +42,21 @@ services:
       USER_PREFS_DB_PATH: ${USER_PREFS_DB_PATH:-/data/user_prefs.sqlite3}
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-en}
       SUPPORTED_LOCALES: ${SUPPORTED_LOCALES:-en,ru}
+      METRICS_HTTP_BIND: ${METRICS_HTTP_BIND:-0.0.0.0}
+      METRICS_HTTP_PORT: ${METRICS_HTTP_PORT:-9090}
+      MAX_PENDING_PER_USER: ${MAX_PENDING_PER_USER:-}
+      RATE_LIMIT_MAX_PER_MINUTE: ${RATE_LIMIT_MAX_PER_MINUTE:-0}
+      CIRCUIT_BREAKER_THRESHOLD: ${CIRCUIT_BREAKER_THRESHOLD:-0}
+      CIRCUIT_BREAKER_COOLDOWN_SEC: ${CIRCUIT_BREAKER_COOLDOWN_SEC:-120}
+      MEDIA_CACHE_DB_PATH: ${MEDIA_CACHE_DB_PATH:-/data/media_cache.sqlite3}
+      MEDIA_CACHE_PIPELINE_VERSION: ${MEDIA_CACHE_PIPELINE_VERSION:-1}
+      HINT_ON_SUSPICIOUS_URL_TEXT: ${HINT_ON_SUSPICIOUS_URL_TEXT:-false}
+      USE_WEBHOOK: ${USE_WEBHOOK:-false}
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_PATH: ${WEBHOOK_PATH:-/telegram/webhook}
+      WEBHOOK_LISTEN: ${WEBHOOK_LISTEN:-0.0.0.0}
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-8080}
+      WEBHOOK_SECRET_TOKEN: ${WEBHOOK_SECRET_TOKEN:-}
     volumes:
       # По умолчанию используем named volume.
       # Для bind mount укажите, например: USER_PREFS_VOLUME=./data

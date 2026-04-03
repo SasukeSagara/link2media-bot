@@ -236,6 +236,28 @@ async def answer_inline_download_failed(query, url: str, *, locale: str) -> None
     )
 
 
+async def answer_inline_user_error_message(
+    query,
+    *,
+    error_message: str,
+    locale: str,
+) -> None:
+    """Сообщение об ошибке скачивания в inline (текст из map_download_error_to_message)."""
+    desc = error_message if len(error_message) <= 120 else f"{error_message[:117]}..."
+    await query.answer(
+        [
+            InlineQueryResultArticle(
+                id=str(uuid.uuid4()),
+                title=t(locale, "err_inline_article_title"),
+                description=desc,
+                input_message_content=InputTextMessageContent(message_text=error_message),
+            )
+        ],
+        cache_time=0,
+        is_personal=True,
+    )
+
+
 async def answer_inline_empty_query(query, *, locale: str) -> None:
     await query.answer(
         [
@@ -359,3 +381,32 @@ async def upload_video_note_to_cache_or_user(
         except TelegramError:
             pass
     return file_id
+
+
+async def try_deliver_cached_video_chat(
+    msg: Message,
+    file_id: str,
+    *,
+    caption: str | None,
+    caption_entities: tuple[MessageEntity, ...],
+    standalone: bool,
+) -> Message | None:
+    """Одно видео по file_id из кэша; при ошибке Telegram — None."""
+    try:
+        bot = msg.get_bot()
+        if standalone:
+            return await bot.send_video(
+                chat_id=msg.chat_id,
+                message_thread_id=msg.message_thread_id,
+                video=file_id,
+                supports_streaming=True,
+                caption=None,
+            )
+        return await msg.reply_video(
+            video=file_id,
+            supports_streaming=True,
+            caption=caption,
+            caption_entities=caption_entities,
+        )
+    except TelegramError:
+        return None

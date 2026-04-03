@@ -61,6 +61,10 @@
     "err_extraction": "Could not download the video. Check the link or try again later.",
     "err_generic": "Something went wrong while downloading. Please try again later.",
     "err_unhandled": "An unexpected error occurred. Please try again later.",
-    "err_inline_article_title": "Could not complete request"
+    "err_inline_article_title": "Could not complete request",
+    "err_rate_limited": "Too many requests. Please wait a minute and try again.",
+    "err_user_pending_limit": "You already have several downloads in progress. Wait for them to finish.",
+    "err_circuit_open": "The download service is briefly cooling down. Please try again in a couple of minutes.",
+    "hint_send_full_link": "Send a full link (starting with http:// or https://) so I can download the video."
   }
 }

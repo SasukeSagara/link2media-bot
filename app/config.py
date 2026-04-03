@@ -117,6 +117,92 @@ class Settings(BaseSettings):
         default_factory=lambda: frozenset({"en", "ru"}),
         validation_alias="SUPPORTED_LOCALES",
     )
+    max_pending_per_user: int | None = Field(
+        default=None,
+        description="Макс. незавершённых загрузок на user_id; None — без лимита (1–100)",
+        validation_alias="MAX_PENDING_PER_USER",
+    )
+    rate_limit_max_per_minute: int = Field(
+        default=0,
+        ge=0,
+        le=10_000,
+        description="Запросов с URL на пользователя в минуту; 0 — выкл.",
+        validation_alias="RATE_LIMIT_MAX_PER_MINUTE",
+    )
+    circuit_breaker_threshold: int = Field(
+        default=0,
+        ge=0,
+        le=100,
+        description="Подряд неудачных extract yt-dlp до открытия circuit; 0 — выкл.",
+        validation_alias="CIRCUIT_BREAKER_THRESHOLD",
+    )
+    circuit_breaker_cooldown_sec: float = Field(
+        default=120.0,
+        ge=5.0,
+        le=3600.0,
+        description="Пауза после открытия circuit (секунды)",
+        validation_alias="CIRCUIT_BREAKER_COOLDOWN_SEC",
+    )
+    media_cache_db_path: str | None = Field(
+        default=None,
+        description="SQLite для кэша file_id; None — кэш выключен",
+        validation_alias="MEDIA_CACHE_DB_PATH",
+    )
+    media_cache_pipeline_version: str = Field(
+        default="1",
+        min_length=1,
+        max_length=64,
+        description="Версия пайплайна для инвалидации записей кэша",
+        validation_alias="MEDIA_CACHE_PIPELINE_VERSION",
+    )
+    hint_on_suspicious_url_text: bool = Field(
+        default=False,
+        description="Ответить подсказкой, если в тексте похоже на URL, но ссылка не распознана",
+        validation_alias="HINT_ON_SUSPICIOUS_URL_TEXT",
+    )
+    use_webhook: bool = Field(default=False, validation_alias="USE_WEBHOOK")
+    webhook_url: str | None = Field(default=None, validation_alias="WEBHOOK_URL")
+    webhook_path: str = Field(
+        default="/telegram/webhook",
+        min_length=1,
+        validation_alias="WEBHOOK_PATH",
+    )
+    webhook_listen: str = Field(default="0.0.0.0", validation_alias="WEBHOOK_LISTEN")
+    webhook_port: int = Field(default=8080, ge=1, le=65535, validation_alias="WEBHOOK_PORT")
+    webhook_secret_token: str | None = Field(
+        default=None,
+        validation_alias="WEBHOOK_SECRET_TOKEN",
+    )
+    metrics_http_bind: str = Field(
+        default="127.0.0.1",
+        min_length=1,
+        description="Адрес bind для /metrics и health (0.0.0.0 в Docker)",
+        validation_alias="METRICS_HTTP_BIND",
+    )
+    metrics_http_port: int | None = Field(
+        default=None,
+        ge=1,
+        le=65535,
+        description="Порт HTTP для Prometheus и /health; None — сервер не поднимается",
+        validation_alias="METRICS_HTTP_PORT",
+    )
+
+    @field_validator("max_pending_per_user", mode="before")
+    @classmethod
+    def _max_pending_per_user(cls, v: Any) -> int | None:
+        if v is None or v == "":
+            return None
+        n = int(v)
+        if not 1 <= n <= 100:
+            raise ValueError("MAX_PENDING_PER_USER must be between 1 and 100 or empty")
+        return n
+
+    @field_validator("media_cache_db_path", mode="before")
+    @classmethod
+    def _media_cache_db_path(cls, v: Any) -> str | None:
+        if v is None or str(v).strip() == "":
+            return None
+        return str(v).strip()
 
     @field_validator("log_level", mode="before")
     @classmethod

@@ -11,17 +11,23 @@ from telegram.ext import ContextTypes
 
 from app.application.errors import DownloadError
 from app.application.user_preferences_service import UserPreferencesService
-from app.presentation.i18n import map_download_error_to_message, t
+from app.presentation.i18n import (
+    effective_locale_for_telegram_user,
+    map_download_error_to_message,
+    t,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def _resolve_error_locale(context: ContextTypes.DEFAULT_TYPE, update: Update) -> str:
-    svc = context.bot_data.get("user_preferences_service")
     user = update.effective_user
-    if user is None or not isinstance(svc, UserPreferencesService):
+    if user is None:
         return "en"
-    return svc.resolve_locale(user.id, user.language_code)
+    svc = context.bot_data.get("user_preferences_service")
+    if isinstance(svc, UserPreferencesService):
+        return svc.resolve_locale(user.id, user.language_code)
+    return effective_locale_for_telegram_user(user.language_code)
 
 
 async def on_application_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
