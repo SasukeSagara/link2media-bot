@@ -14,7 +14,6 @@ from app.domain.video_meta import build_video_meta
 from app.infrastructure.downloader.tiktok_fallback import (
     build_video_meta_with_tiktok_page_html,
     download_tiktok_photo_page,
-    fetch_tiktok_page_html,
     is_tiktok_page_url,
     is_tiktok_photo_url,
     normalize_input_url,
@@ -121,10 +120,8 @@ class TikTokSource:
                         )
                         return DownloadResult.gallery(paths, meta)
 
-        page_html: str | None = None
-        if is_tiktok_page_url(ytdlp_url):
-            page_html = fetch_tiktok_page_html(ytdlp_url)
-
+        # HTML (и WAF в tiktok_http) только в download_tiktok_photo_page для карусели;
+        # обычное видео — yt-dlp + при необходимости oEmbed, без лишнего GET страницы.
         def build_meta(info: dict, page_html_arg: str | None):
             meta = build_video_meta_with_tiktok_page_html(info, page_html_arg)
             if (meta.caption or "").strip():
@@ -141,6 +138,6 @@ class TikTokSource:
             ytdlp_url,
             out_dir,
             inline=inline,
-            page_html=page_html,
+            page_html=None,
             build_meta=build_meta,
         )

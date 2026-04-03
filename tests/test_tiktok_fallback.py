@@ -11,12 +11,12 @@ from app.infrastructure.downloader.tiktok_fallback import (
     _merge_slide_url_lists,
     _pick_richest_html_for_meta,
     _tiktok_photo_alt_url_from_video_page_url,
-    _solve_tiktok_waf_challenge_cookies,
     _tiktok_seo_canonical_url,
     build_video_meta_with_tiktok_page_html,
     is_tiktok_photo_url,
     tiktok_photo_url_to_video_url,
 )
+from app.infrastructure.downloader.tiktok_http import solve_tiktok_waf_challenge_cookies
 
 
 def test_solve_tiktok_waf_challenge_cookies_finds_counter() -> None:
@@ -41,7 +41,7 @@ def test_solve_tiktok_waf_challenge_cookies_finds_counter() -> None:
         f"<body>Please wait...<p id=\"cs\" class=\"{cs_b64}\"></p>"
         "<p id=\"wci\" class=\"_wafchallengeid\"></p></body>"
     )
-    ck = _solve_tiktok_waf_challenge_cookies(html)
+    ck = solve_tiktok_waf_challenge_cookies(html)
     assert ck is not None
     outer = json.loads(base64.b64decode(ck["_wafchallengeid"]))
     assert outer.get("d") == base64.b64encode(str(want_i).encode()).decode()

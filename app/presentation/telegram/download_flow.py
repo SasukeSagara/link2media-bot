@@ -31,6 +31,7 @@ from app.presentation.telegram.caption import (
 from app.infrastructure.downloader.tiktok_fallback import tiktok_caption_from_page_or_oembed
 from app.infrastructure.media_cache import media_url_fingerprint
 from app.presentation.telegram.delivery import (
+    MEDIA_CACHE_PROFILE_GALLERY,
     answer_inline_cached_video,
     answer_inline_download_failed,
     answer_inline_gallery_hint,
@@ -38,7 +39,9 @@ from app.presentation.telegram.delivery import (
     answer_inline_unavailable,
     answer_inline_user_error_message,
     answer_inline_video_too_large,
+    gallery_paths_cacheable_as_photos,
     send_gallery_to_message,
+    try_deliver_cached_gallery_chat,
     try_deliver_cached_video_chat,
     upload_video_to_cache_or_user,
     upload_video_note_to_cache_or_user,
@@ -95,22 +98,45 @@ async def run_chat_url_flow(
     pv = s.media_cache_pipeline_version
     if repo is not None:
         h = media_url_fingerprint(url)
-        cached = repo.get(h, "video", pv)
-        if cached and len(cached) == 1:
+        cached_gallery = repo.get(h, MEDIA_CACHE_PROFILE_GALLERY, pv)
+        cached_video = repo.get(h, "video", pv)
+
+        def _caption_for_cache_hit():
             base_caption = None
             if prefs.send_original_caption:
                 base_caption = tiktok_caption_from_page_or_oembed(url)
-            caption_payload = build_caption_payload(
+            cap = build_caption_payload(
                 base_caption=base_caption,
                 include_original_link=prefs.send_original_caption and s.send_original_link,
                 original_url=url,
                 link_text=t(locale, "original_link_text"),
                 locale=locale,
             )
-            standalone = overflow_caption_separate_from_user_message(caption_payload)
+            standalone = overflow_caption_separate_from_user_message(cap)
+            return cap, standalone
+
+        # Сначала многокадровая галерея (профиль gallery), затем одно видео, затем альбом из 1 фото.
+        if cached_gallery and len(cached_gallery) >= 2:
+            caption_payload, standalone = _caption_for_cache_hit()
+            sent = await try_deliver_cached_gallery_chat(
+                msg,
+                list(cached_gallery),
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                standalone=standalone,
+            )
+            if sent is not None:
+                await send_caption_reply_to(sent, caption_payload)
+                await delete_user_link_message(msg)
+                _flow_done(True, "cache_hit")
+                return
+            repo.delete(h, MEDIA_CACHE_PROFILE_GALLERY, pv)
+
+        if cached_video and len(cached_video) == 1:
+            caption_payload, standalone = _caption_for_cache_hit()
             sent = await try_deliver_cached_video_chat(
                 msg,
-                cached[0],
+                cached_video[0],
                 caption=caption_payload.text,
                 caption_entities=caption_payload.entities,
                 standalone=standalone,
@@ -121,6 +147,22 @@ async def run_chat_url_flow(
                 _flow_done(True, "cache_hit")
                 return
             repo.delete(h, "video", pv)
+
+        if cached_gallery and len(cached_gallery) == 1:
+            caption_payload, standalone = _caption_for_cache_hit()
+            sent = await try_deliver_cached_gallery_chat(
+                msg,
+                list(cached_gallery),
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                standalone=standalone,
+            )
+            if sent is not None:
+                await send_caption_reply_to(sent, caption_payload)
+                await delete_user_link_message(msg)
+                _flow_done(True, "cache_hit")
+                return
+            repo.delete(h, MEDIA_CACHE_PROFILE_GALLERY, pv)
 
     try:
         result = await service.download(source, url, inline=False, user_id=user_id)
@@ -147,7 +189,7 @@ async def run_chat_url_flow(
                 await msg.reply_text(t(locale, "gallery_too_heavy"))
                 _flow_done(False, "gallery_empty")
                 return
-            sent = await send_gallery_to_message(
+            gallery_out = await send_gallery_to_message(
                 msg,
                 list(prepared.gallery_paths),
                 caption=caption_payload.text,
@@ -155,8 +197,20 @@ async def run_chat_url_flow(
                 locale=locale,
                 standalone=overflow_caption_separate_from_user_message(caption_payload),
             )
-            if sent is not None:
-                await send_caption_reply_to(sent, caption_payload)
+            if gallery_out is not None and gallery_out.first_message is not None:
+                if (
+                    repo is not None
+                    and gallery_paths_cacheable_as_photos(list(prepared.gallery_paths))
+                    and gallery_out.file_ids
+                ):
+                    _put_media_cache(
+                        repo,
+                        url,
+                        pv,
+                        MEDIA_CACHE_PROFILE_GALLERY,
+                        gallery_out.file_ids,
+                    )
+                await send_caption_reply_to(gallery_out.first_message, caption_payload)
                 await delete_user_link_message(msg)
                 _flow_done(True, "ok")
             else:

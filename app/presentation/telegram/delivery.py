@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from telegram import (
     InlineQueryResultArticle,
@@ -28,6 +28,29 @@ from app.presentation.i18n import (
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
 
+# Профиль SQLite media cache для медиагруппы (массив file_id).
+MEDIA_CACHE_PROFILE_GALLERY = "gallery"
+
+
+class GallerySendResult(NamedTuple):
+    """Первая «якорная» доставка + все file_id в порядке слайдов (для кеша)."""
+
+    first_message: Message | None
+    file_ids: tuple[str, ...]
+
+
+def gallery_paths_cacheable_as_photos(paths: list[Path]) -> bool:
+    """Кеш альбома только из фото: у video file_id другой тип в InputMedia."""
+    return bool(paths) and not any(_is_video_file(p) for p in paths)
+
+
+def _message_primary_file_id(message: Message) -> str | None:
+    if message.photo:
+        return message.photo[-1].file_id
+    if message.video:
+        return message.video.file_id
+    return None
+
 
 def _is_video_file(path: Path) -> bool:
     return path.suffix.lower() in _VIDEO_SUFFIX
@@ -41,8 +64,8 @@ async def send_gallery_to_message(
     caption_entities: tuple[MessageEntity, ...] = (),
     locale: str,
     standalone: bool = False,
-) -> Message | None:
-    """Отправляет альбом/одно фото; возвращает первое сообщение с контентом (для reply с полным текстом).
+) -> GallerySendResult | None:
+    """Отправляет альбом/одно фото; возвращает первое сообщение и file_id слайдов (для кеша).
 
     Если standalone=True — без reply на сообщение пользователя (чтобы цепочка была «медиа → текст», а не «ссылка → медиа → текст»).
     """
@@ -53,6 +76,7 @@ async def send_gallery_to_message(
     caption_used = False
     caption_entities_used = False
     first_sent: Message | None = None
+    collected_ids: list[str] = []
 
     def _take_caption() -> str | None:
         nonlocal caption_used
@@ -116,6 +140,9 @@ async def send_gallery_to_message(
                     )
             if first_sent is None:
                 first_sent = m
+            fid = _message_primary_file_id(m)
+            if fid:
+                collected_ids.append(fid)
             continue
 
         media: list[Any] = []
@@ -152,13 +179,17 @@ async def send_gallery_to_message(
                 messages = await msg.reply_media_group(media=media)
             if first_sent is None and messages:
                 first_sent = messages[0]
+            for gm in messages or []:
+                gf = _message_primary_file_id(gm)
+                if gf:
+                    collected_ids.append(gf)
         finally:
             for fh in files_to_close:
                 try:
                     fh.close()
                 except OSError:
                     pass
-    return first_sent
+    return GallerySendResult(first_sent, tuple(collected_ids))
 
 
 async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
@@ -381,6 +412,90 @@ async def upload_video_note_to_cache_or_user(
         except TelegramError:
             pass
     return file_id
+
+
+async def try_deliver_cached_gallery_chat(
+    msg: Message,
+    file_ids: list[str],
+    *,
+    caption: str | None,
+    caption_entities: tuple[MessageEntity, ...],
+    standalone: bool,
+) -> Message | None:
+    """Медиагруппа по сохранённым file_id (фото); при ошибке Telegram — None."""
+    if not file_ids:
+        return None
+    try:
+        bot = msg.get_bot()
+        chat_id = msg.chat_id
+        message_thread_id = msg.message_thread_id
+        album_max = get_settings().telegram_album_max
+        caption_used = False
+        caption_entities_used = False
+        first_sent: Message | None = None
+
+        def _take_caption() -> str | None:
+            nonlocal caption_used
+            if not caption or caption_used:
+                return None
+            caption_used = True
+            return caption
+
+        def _take_caption_entities() -> tuple[MessageEntity, ...]:
+            nonlocal caption_entities_used
+            if not caption_entities or caption_entities_used:
+                return ()
+            caption_entities_used = True
+            return caption_entities
+
+        for i in range(0, len(file_ids), album_max):
+            chunk = file_ids[i : i + album_max]
+            if len(chunk) == 1:
+                fid = chunk[0]
+                cap = _take_caption()
+                cap_ent = _take_caption_entities()
+                if standalone:
+                    m = await bot.send_photo(
+                        chat_id=chat_id,
+                        message_thread_id=message_thread_id,
+                        photo=fid,
+                        caption=cap,
+                        caption_entities=cap_ent or None,
+                    )
+                else:
+                    m = await msg.reply_photo(
+                        photo=fid,
+                        caption=cap,
+                        caption_entities=cap_ent,
+                    )
+                if first_sent is None:
+                    first_sent = m
+                continue
+
+            media: list[Any] = []
+            for j, fid in enumerate(chunk):
+                cap_j = _take_caption() if j == 0 else None
+                cap_entities_j = _take_caption_entities() if j == 0 else ()
+                media.append(
+                    InputMediaPhoto(
+                        media=fid,
+                        caption=cap_j,
+                        caption_entities=cap_entities_j,
+                    )
+                )
+            if standalone:
+                messages = await bot.send_media_group(
+                    chat_id=chat_id,
+                    media=media,
+                    message_thread_id=message_thread_id,
+                )
+            else:
+                messages = await msg.reply_media_group(media=media)
+            if first_sent is None and messages:
+                first_sent = messages[0]
+        return first_sent
+    except TelegramError:
+        return None
 
 
 async def try_deliver_cached_video_chat(
