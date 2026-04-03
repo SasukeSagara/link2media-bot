@@ -20,7 +20,6 @@ from app.application.errors import (
     DownloadError,
     DownloadTimeoutError,
     FileTooLargeError,
-    map_download_error_to_message,
 )
 from app.config import get_settings
 from app.presentation.telegram.delivery import (
@@ -36,7 +35,12 @@ from app.presentation.telegram.delivery import (
     upload_video_note_to_cache_or_user,
 )
 from app.presentation.telegram.caption import CaptionPayload, build_caption_payload
-from app.presentation.telegram.i18n import locale_label, normalize_locale_code, t
+from app.presentation.telegram.i18n import (
+    locale_label,
+    map_download_error_to_message,
+    normalize_locale_code,
+    t,
+)
 from app.infrastructure.queue.download_queue import DownloadQueue
 from app.infrastructure.sources.registry import resolve_url_from_text
 
@@ -340,7 +344,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         result = await service.download(source, url, inline=False)
     except DownloadError as e:
-        await msg.reply_text(map_download_error_to_message(e))
+        await msg.reply_text(map_download_error_to_message(e, locale))
         return
 
     prefs = _prefs_service(context).get_effective(uid)

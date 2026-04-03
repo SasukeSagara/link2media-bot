@@ -21,6 +21,7 @@ from app.application.user_preferences_service import UserPreferencesService
 from app.infrastructure.user_preferences.sqlite_repository import (
     SQLiteUserPreferencesRepository,
 )
+from app.presentation.telegram.error_handling import on_application_error
 from app.presentation.telegram.handlers import (
     cmd_help,
     cmd_settings,
@@ -110,6 +111,7 @@ def main() -> None:
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     application.add_handler(CallbackQueryHandler(on_settings_callback, pattern=r"^settings:"))
     application.add_handler(InlineQueryHandler(on_inline_query))
+    application.add_error_handler(on_application_error)
 
     log = logging.getLogger(__name__)
     log.info(

@@ -43,6 +43,16 @@
     "inline_empty_query_desc": "TikTok, Instagram, YouTube…",
     "inline_empty_query_text": "Нужна ссылка на видео (см. поддерживаемые сайты yt-dlp).",
     "inline_cached_video_title_fallback": "Видео",
-    "original_link_text": "Перейти к оригиналу"
+    "original_link_text": "Перейти к оригиналу",
+    "err_queue_overloaded": "Сервис сейчас перегружен. Попробуйте через минуту.",
+    "err_queue_stopped": "Сервис временно недоступен. Попробуйте позже.",
+    "err_download_timeout": "Не успели обработать ссылку за отведённое время.",
+    "err_network": "Сетевая ошибка при загрузке. Попробуйте позже.",
+    "err_source_unsupported": "Ссылка не поддерживается или недоступна для скачивания.",
+    "err_file_too_large_dl": "Файл слишком большой для ограничений Telegram.",
+    "err_extraction": "Не удалось скачать видео. Проверьте ссылку или попробуйте позже.",
+    "err_generic": "Ошибка при загрузке. Попробуйте позже.",
+    "err_unhandled": "Произошла непредвиденная ошибка. Попробуйте позже.",
+    "err_inline_article_title": "Не удалось выполнить запрос"
   }
 }

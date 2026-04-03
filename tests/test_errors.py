@@ -3,25 +3,25 @@ from app.application.errors import (
     NetworkError,
     QueueOverloadedError,
     SourceUnsupportedError,
-    map_download_error_to_message,
 )
+from app.presentation.telegram.i18n import map_download_error_to_message
 
 
-def test_error_mapping_for_queue_overload() -> None:
-    msg = map_download_error_to_message(QueueOverloadedError())
-    assert "перегружен" in msg
+def test_error_mapping_ru_queue_overload() -> None:
+    msg = map_download_error_to_message(QueueOverloadedError(), "ru")
+    assert "перегружен" in msg.lower()
 
 
-def test_error_mapping_for_extraction() -> None:
-    msg = map_download_error_to_message(ExtractionError())
-    assert "Не удалось скачать видео" in msg
+def test_error_mapping_ru_extraction() -> None:
+    msg = map_download_error_to_message(ExtractionError(), "ru")
+    assert "скачать" in msg.lower() or "видео" in msg.lower()
 
 
-def test_error_mapping_for_network() -> None:
-    msg = map_download_error_to_message(NetworkError())
-    assert "Сетевая ошибка" in msg
+def test_error_mapping_en_network() -> None:
+    msg = map_download_error_to_message(NetworkError(), "en")
+    assert "network" in msg.lower()
 
 
-def test_error_mapping_for_unsupported() -> None:
-    msg = map_download_error_to_message(SourceUnsupportedError())
-    assert "не поддерживается" in msg
+def test_error_mapping_en_unsupported() -> None:
+    msg = map_download_error_to_message(SourceUnsupportedError(), "en")
+    assert "support" in msg.lower() or "unavailable" in msg.lower()

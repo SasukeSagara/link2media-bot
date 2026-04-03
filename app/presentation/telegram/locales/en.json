@@ -43,6 +43,16 @@
     "inline_empty_query_desc": "TikTok, Instagram, YouTube…",
     "inline_empty_query_text": "Need a video link (see yt-dlp supported sites).",
     "inline_cached_video_title_fallback": "Video",
-    "original_link_text": "Open original"
+    "original_link_text": "Open original",
+    "err_queue_overloaded": "The service is busy. Please try again in a minute.",
+    "err_queue_stopped": "The service is temporarily unavailable. Please try again later.",
+    "err_download_timeout": "We could not process the link in time.",
+    "err_network": "Network error while downloading. Please try again later.",
+    "err_source_unsupported": "This link is not supported or unavailable for download.",
+    "err_file_too_large_dl": "The file is too large for Telegram limits.",
+    "err_extraction": "Could not download the video. Check the link or try again later.",
+    "err_generic": "Something went wrong while downloading. Please try again later.",
+    "err_unhandled": "An unexpected error occurred. Please try again later.",
+    "err_inline_article_title": "Could not complete request"
   }
 }
