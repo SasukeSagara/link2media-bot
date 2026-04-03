@@ -19,7 +19,11 @@ from telegram import (
 from telegram.error import Forbidden, TelegramError
 
 from app.config import get_settings
-from app.presentation.telegram.i18n import t
+from app.presentation.i18n import (
+    inline_gallery_hint_description,
+    inline_gallery_hint_title,
+    t,
+)
 
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
@@ -172,41 +176,13 @@ async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
     )
 
 
-def _ru_files_word(n: int) -> str:
-    """Склонение «файл» для числа n (рус.)."""
-    n = abs(int(n))
-    if n % 10 == 1 and n % 100 != 11:
-        return "файл"
-    if 2 <= n % 10 <= 4 and (n % 100 < 10 or n % 100 >= 20):
-        return "файла"
-    return "файлов"
-
-
-def _inline_gallery_hint_title(locale: str, count: int) -> str:
-    """Заголовок подсказки: один кадр — не «альбом»; несколько — с корректным склонением."""
-    from app.presentation.telegram.i18n import normalize_locale_code
-
-    loc = normalize_locale_code(locale) or "en"
-    if count == 1:
-        return t(locale, "inline_gallery_title_one")
-    if loc == "ru":
-        return f"Альбом ({count} {_ru_files_word(count)})"
-    return t(locale, "inline_gallery_title_many", count=count)
-
-
-def _inline_gallery_hint_description(locale: str, count: int) -> str:
-    if count == 1:
-        return t(locale, "inline_gallery_desc_one")
-    return t(locale, "inline_gallery_desc_many")
-
-
 async def answer_inline_gallery_hint(query, url: str, count: int, *, locale: str) -> None:
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title=_inline_gallery_hint_title(locale, count),
-                description=_inline_gallery_hint_description(locale, count),
+                title=inline_gallery_hint_title(locale, count),
+                description=inline_gallery_hint_description(locale, count),
                 input_message_content=InputTextMessageContent(message_text=url),
             )
         ],

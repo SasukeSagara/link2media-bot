@@ -7,6 +7,18 @@ from app.presentation.telegram.caption import (
 )
 
 
+def test_build_caption_payload_empty_link_text_uses_i18n() -> None:
+    payload = build_caption_payload(
+        base_caption="X",
+        include_original_link=True,
+        original_url="https://example.com/v",
+        link_text="",
+        locale="ru",
+    )
+    assert payload.text is not None
+    assert "Перейти к оригиналу" in payload.text
+
+
 def test_build_caption_payload_with_original_link() -> None:
     payload = build_caption_payload(
         base_caption="Описание",

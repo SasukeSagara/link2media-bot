@@ -18,7 +18,7 @@ class VideoMeta:
 
     @staticmethod
     def fallback() -> VideoMeta:
-        return VideoMeta(title="Видео", description=None, caption=None)
+        return VideoMeta(title="Video", description=None, caption=None)
 
 
 def _truncate(s: str, max_len: int) -> str:
@@ -123,7 +123,7 @@ def build_video_meta(info: dict[str, Any]) -> VideoMeta:
     elif title_raw:
         title = _truncate(title_raw, 120)
     else:
-        title = "Видео"
+        title = "Video"
 
     parts: list[str] = []
     dur = _format_duration(duration)
@@ -151,4 +151,4 @@ def build_video_meta(info: dict[str, Any]) -> VideoMeta:
         caption = _finalize_caption_text(f"{uploader}\n{title_raw}")
     elif uploader:
         caption = _finalize_caption_text(uploader)
-    return VideoMeta(title=title or "Видео", description=description, caption=caption)
+    return VideoMeta(title=title or "Video", description=description, caption=caption)

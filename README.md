@@ -102,7 +102,7 @@ flowchart LR
 
 Слои:
 
-- `app/presentation/telegram` - handlers, delivery, i18n и локали.
+- `app/presentation/telegram` - пакет `handlers/`, `download_flow`, `delivery`; `app/presentation/i18n` - строки интерфейса и локали.
 - `app/application` - use-cases, orchestration и сервис пользовательских настроек.
 - `app/domain` - сущности, политики и порты.
 - `app/infrastructure` - очередь, адаптеры источников/скачивания, SQLite репозиторий.
@@ -111,7 +111,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    A[User sends URL] --> B[handlers.py]
+    A[User sends URL] --> B[handlers and download_flow]
     B --> C{Mode}
     C -->|Chat| D[DownloadQueue.enqueue]
     C -->|Inline| E[Inline timeout window]
@@ -151,7 +151,9 @@ flowchart TD
 
 ```text
 app/
-  presentation/telegram/   # handlers, delivery, i18n/locales
+  presentation/telegram/handlers/  # хендлеры бота (подпакет)
+  presentation/telegram/   # download_flow, delivery, …
+  presentation/i18n/       # локали JSON, t(), ошибки для пользователя
   application/             # use-cases и orchestration
   domain/                  # entities, policies, ports
   infrastructure/          # queue, sources, downloader adapters, sqlite

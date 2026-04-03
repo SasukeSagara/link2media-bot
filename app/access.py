@@ -7,6 +7,7 @@ import uuid
 from telegram import InlineQueryResultArticle, InputTextMessageContent, Update
 
 from app.config import get_settings
+from app.presentation.i18n import effective_locale_for_telegram_user, t
 
 
 def is_user_allowed(user_id: int | None) -> bool:
@@ -21,18 +22,24 @@ def is_user_allowed(user_id: int | None) -> bool:
 async def deny_message(update: Update) -> None:
     msg = update.effective_message
     if msg:
-        await msg.reply_text("Доступ к боту ограничен.")
+        loc = effective_locale_for_telegram_user(
+            update.effective_user.language_code if update.effective_user else None
+        )
+        await msg.reply_text(t(loc, "access_limited"))
 
 
 async def deny_inline_answer(query) -> None:
+    loc = effective_locale_for_telegram_user(
+        query.from_user.language_code if query.from_user else None
+    )
     await query.answer(
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
-                title="Нет доступа",
-                description="Этот бот только для разрешённых пользователей",
+                title=t(loc, "access_denied_inline_title"),
+                description=t(loc, "access_denied_inline_desc"),
                 input_message_content=InputTextMessageContent(
-                    message_text="Доступ к боту ограничен."
+                    message_text=t(loc, "access_limited")
                 ),
             )
         ],

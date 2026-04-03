@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import re
+import tempfile
+from pathlib import Path
 
+from app.config import get_settings
 from app.domain.download_result import DownloadResult
-from app.infrastructure.downloader.unified import download_unified
+from app.domain.video_meta import build_video_meta
+from app.infrastructure.downloader.url_normalize import normalize_generic_url
+from app.infrastructure.downloader.ytdlp_core import download_ytdlp_core
 
 _URL_RE = re.compile(r"(https?://[^\s]+)", re.IGNORECASE)
 
@@ -21,4 +26,12 @@ class GenericYtDlpSource:
         return m.group(1).rstrip(").,]")
 
     def download(self, url: str, *, inline: bool) -> DownloadResult:
-        return download_unified(url, inline=inline)
+        out_dir = Path(tempfile.mkdtemp(prefix=get_settings().temp_dir_prefix))
+        normalized = normalize_generic_url(url)
+        return download_ytdlp_core(
+            normalized,
+            out_dir,
+            inline=inline,
+            page_html=None,
+            build_meta=lambda info, _: build_video_meta(info),
+        )

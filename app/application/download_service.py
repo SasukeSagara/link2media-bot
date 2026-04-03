@@ -23,7 +23,7 @@ from app.application.errors import (
 )
 from app.config import get_settings
 from app.domain.download_result import DownloadResult
-from app.infrastructure.queue.download_queue import DownloadQueue
+from app.infrastructure.queue import DownloadQueue
 from app.infrastructure.sources.base import MediaSource
 
 logger = logging.getLogger(__name__)

@@ -4,7 +4,7 @@ from app.application.errors import (
     QueueOverloadedError,
     SourceUnsupportedError,
 )
-from app.presentation.telegram.i18n import map_download_error_to_message
+from app.presentation.i18n import map_download_error_to_message
 
 
 def test_error_mapping_ru_queue_overload() -> None:

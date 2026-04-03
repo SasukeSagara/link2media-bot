@@ -1,13 +1,19 @@
-"""Утилиты сборки caption для Telegram."""
+"""Утилиты сборки caption для Telegram и доставка overflow / UX вокруг подписи."""
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
 
-from telegram import MessageEntity
+from telegram import Message, MessageEntity, ReplyParameters
+from telegram.error import TelegramError
+
+from app.presentation.i18n import t
+
+logger = logging.getLogger(__name__)
 
 # Лимиты Bot API: подпись к медиа — 1024 UTF-16 code units; обычное сообщение — 4096.
 _TELEGRAM_MEDIA_CAPTION_UTF16 = 1024
@@ -374,7 +380,8 @@ def build_caption_payload(
     base_caption: str | None,
     include_original_link: bool,
     original_url: str | None,
-    link_text: str,
+    link_text: str | None = None,
+    locale: str = "en",
     media_max_utf16: int = _TELEGRAM_MEDIA_CAPTION_UTF16,
     continuation_max_utf16: int = _TELEGRAM_MESSAGE_UTF16,
 ) -> CaptionPayload:
@@ -389,7 +396,7 @@ def build_caption_payload(
     base = (base_caption or "").strip()
     url = (original_url or "").strip()
     want_link = include_original_link and (url.startswith("http://") or url.startswith("https://"))
-    label = (link_text or "").strip() or "Перейти к оригиналу"
+    label = (link_text or "").strip() or t(locale, "original_link_text")
     sep = "\n\n" if base else ""
 
     if not base and not want_link:
@@ -431,3 +438,41 @@ def build_caption_payload(
             full_for_messages, cont_ent, max_utf16=continuation_max_utf16
         ),
     )
+
+
+def overflow_caption_separate_from_user_message(payload: CaptionPayload) -> bool:
+    """Длинный текст уходит отдельными сообщениями — медиа без reply на сообщение со ссылкой."""
+    return payload.text is None and bool(payload.continuation)
+
+
+async def send_caption_reply_to(sent: Message, payload: CaptionPayload) -> None:
+    """Продолжение подписи — ответом на сообщение с медиа (не на сообщение пользователя)."""
+    if not payload.continuation:
+        return
+    logger.info(
+        "caption overflow: %d reply chunk(s) → message_id=%s chat=%s",
+        len(payload.continuation),
+        sent.message_id,
+        sent.chat_id,
+    )
+    reply_parameters = ReplyParameters(sent.message_id)
+    for text, entities in payload.continuation:
+        try:
+            await sent.reply_text(
+                text,
+                entities=entities,
+                reply_parameters=reply_parameters,
+            )
+        except TelegramError:
+            logger.exception(
+                "не удалось отправить chunk подписи (reply к message_id=%s)",
+                sent.message_id,
+            )
+
+
+async def delete_user_link_message(msg: Message) -> None:
+    """Убирает сообщение со ссылкой — в чате остаются только контент и подпись от бота."""
+    try:
+        await msg.delete()
+    except TelegramError:
+        logger.debug("не удалось удалить сообщение пользователя со ссылкой")

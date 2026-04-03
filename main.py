@@ -21,17 +21,17 @@ from app.application.user_preferences_service import UserPreferencesService
 from app.infrastructure.user_preferences.sqlite_repository import (
     SQLiteUserPreferencesRepository,
 )
-from app.presentation.telegram.error_handling import on_application_error
 from app.presentation.telegram.handlers import (
     cmd_help,
     cmd_settings,
     cmd_start,
+    on_application_error,
     on_inline_query,
     on_settings_callback,
     on_text,
 )
-from app.presentation.telegram.i18n import available_locales, t
-from app.infrastructure.queue.download_queue import DownloadQueue
+from app.presentation.i18n import available_locales, t
+from app.infrastructure.queue import DownloadQueue
 
 
 class _JobIdFilter(logging.Filter):

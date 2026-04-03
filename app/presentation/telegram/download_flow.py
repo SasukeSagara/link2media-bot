@@ -1,0 +1,325 @@
+"""Оркестрация скачивания и доставки по URL (чат и inline)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from telegram import InlineQuery, Message, ReplyParameters
+from telegram.error import TelegramError
+from telegram.ext import ContextTypes
+
+from app.application.download_service import DownloadService
+from app.application.errors import (
+    DownloadError,
+    DownloadTimeoutError,
+    FileTooLargeError,
+)
+from app.config import get_settings
+from app.domain.user_preferences import EffectiveUserPreferences
+from app.infrastructure.queue import DownloadQueue
+from app.infrastructure.sources.base import MediaSource
+from app.presentation.telegram.caption import (
+    build_caption_payload,
+    delete_user_link_message,
+    overflow_caption_separate_from_user_message,
+    send_caption_reply_to,
+)
+from app.presentation.telegram.delivery import (
+    answer_inline_cached_video,
+    answer_inline_download_failed,
+    answer_inline_gallery_hint,
+    answer_inline_timeout,
+    answer_inline_unavailable,
+    answer_inline_video_too_large,
+    send_gallery_to_message,
+    upload_video_to_cache_or_user,
+    upload_video_note_to_cache_or_user,
+)
+from app.presentation.telegram.handlers.common import prefs_service
+from app.presentation.i18n import map_download_error_to_message, t
+from app.presentation.telegram.video_note import prepare_video_note
+
+logger = logging.getLogger(__name__)
+
+
+async def run_chat_url_flow(
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    msg: Message,
+    url: str,
+    source: MediaSource,
+    locale: str,
+    user_id: int,
+) -> None:
+    dq: DownloadQueue = context.bot_data["download_queue"]
+    service = DownloadService(dq)
+
+    try:
+        result = await service.download(source, url, inline=False)
+    except DownloadError as e:
+        await msg.reply_text(map_download_error_to_message(e, locale))
+        return
+
+    prefs = prefs_service(context).get_effective(user_id)
+    s = get_settings()
+    prepared = service.prepare_message_result(
+        result,
+        send_original_caption=prefs.send_original_caption,
+    )
+
+    if prepared.kind == "gallery":
+        caption_payload = build_caption_payload(
+            base_caption=prepared.caption,
+            include_original_link=prefs.send_original_caption and s.send_original_link,
+            original_url=url,
+            link_text=t(locale, "original_link_text"),
+            locale=locale,
+        )
+        try:
+            if not prepared.gallery_paths:
+                await msg.reply_text(t(locale, "gallery_too_heavy"))
+                return
+            sent = await send_gallery_to_message(
+                msg,
+                list(prepared.gallery_paths),
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                locale=locale,
+                standalone=overflow_caption_separate_from_user_message(caption_payload),
+            )
+            if sent is not None:
+                await send_caption_reply_to(sent, caption_payload)
+                await delete_user_link_message(msg)
+        finally:
+            service.cleanup_result(result)
+        return
+
+    path = prepared.video_path
+    if not path:
+        await msg.reply_text(t(locale, "download_failed"))
+        return
+    try:
+        service.validate_video_size(path)
+        sent_as_video_note = False
+        if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            vn_payload = build_caption_payload(
+                base_caption=prepared.caption,
+                include_original_link=prefs.send_original_caption and s.send_original_link,
+                original_url=url,
+                link_text=t(locale, "original_link_text"),
+                locale=locale,
+                media_max_utf16=4096,
+            )
+            standalone_vn = overflow_caption_separate_from_user_message(vn_payload)
+            video_note_path = await prepare_video_note(path)
+            try:
+                send_path = video_note_path or path
+                with send_path.open("rb") as f:
+                    if standalone_vn:
+                        sent_note = await msg.get_bot().send_video_note(
+                            chat_id=msg.chat_id,
+                            message_thread_id=msg.message_thread_id,
+                            video_note=f,
+                        )
+                    else:
+                        sent_note = await msg.reply_video_note(video_note=f)
+                sent_as_video_note = True
+            except TelegramError:
+                logger.info("video_note fallback: Telegram rejected format for %s", path.name)
+                await msg.get_bot().send_message(
+                    chat_id=msg.chat_id,
+                    message_thread_id=msg.message_thread_id,
+                    text=t(locale, "video_note_fallback"),
+                )
+                fb_payload = build_caption_payload(
+                    base_caption=prepared.caption,
+                    include_original_link=prefs.send_original_caption and s.send_original_link,
+                    original_url=url,
+                    link_text=t(locale, "original_link_text"),
+                    locale=locale,
+                )
+                standalone_fb = overflow_caption_separate_from_user_message(fb_payload)
+                with path.open("rb") as f:
+                    if standalone_fb:
+                        sent_fb = await msg.get_bot().send_video(
+                            chat_id=msg.chat_id,
+                            message_thread_id=msg.message_thread_id,
+                            video=f,
+                            supports_streaming=True,
+                            caption=None,
+                        )
+                    else:
+                        sent_fb = await msg.reply_video(
+                            video=f,
+                            supports_streaming=True,
+                            caption=fb_payload.text,
+                            caption_entities=fb_payload.entities,
+                        )
+                await send_caption_reply_to(sent_fb, fb_payload)
+                await delete_user_link_message(msg)
+            finally:
+                if video_note_path and video_note_path != path:
+                    try:
+                        video_note_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            if sent_as_video_note:
+                if vn_payload.text:
+                    await sent_note.reply_text(
+                        vn_payload.text,
+                        entities=vn_payload.entities,
+                        reply_parameters=ReplyParameters(sent_note.message_id),
+                    )
+                await send_caption_reply_to(sent_note, vn_payload)
+                await delete_user_link_message(msg)
+        else:
+            caption_payload = build_caption_payload(
+                base_caption=prepared.caption,
+                include_original_link=prefs.send_original_caption and s.send_original_link,
+                original_url=url,
+                link_text=t(locale, "original_link_text"),
+                locale=locale,
+            )
+            standalone = overflow_caption_separate_from_user_message(caption_payload)
+            with path.open("rb") as f:
+                if standalone:
+                    sent_v = await msg.get_bot().send_video(
+                        chat_id=msg.chat_id,
+                        message_thread_id=msg.message_thread_id,
+                        video=f,
+                        supports_streaming=True,
+                        caption=None,
+                    )
+                else:
+                    sent_v = await msg.reply_video(
+                        video=f,
+                        supports_streaming=True,
+                        caption=caption_payload.text,
+                        caption_entities=caption_payload.entities,
+                    )
+            await send_caption_reply_to(sent_v, caption_payload)
+            await delete_user_link_message(msg)
+    except FileTooLargeError:
+        await msg.reply_text(t(locale, "file_too_large"))
+    finally:
+        service.cleanup_result(result)
+
+
+async def run_inline_query_flow(
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    q: InlineQuery,
+    url: str,
+    source: MediaSource,
+    locale: str,
+    prefs: EffectiveUserPreferences,
+) -> None:
+    dq: DownloadQueue = context.bot_data["download_queue"]
+    service = DownloadService(dq)
+
+    try:
+        result = await service.download_with_timeout(
+            source,
+            url,
+            inline=True,
+            timeout_sec=get_settings().inline_timeout_sec,
+        )
+    except DownloadTimeoutError:
+        await answer_inline_timeout(q, url, locale=locale)
+        return
+
+    if result.kind == "gallery":
+        service.cleanup_result(result)
+        n = len(result.gallery_paths)
+        await answer_inline_gallery_hint(q, url, n, locale=locale)
+        return
+
+    path = result.video_path
+    meta = result.meta
+    if not path:
+        await answer_inline_download_failed(q, url, locale=locale)
+        return
+
+    cache_id = get_settings().cache_chat_id
+    user_id = q.from_user.id
+
+    try:
+        try:
+            service.validate_video_size(path)
+        except FileTooLargeError:
+            await answer_inline_video_too_large(q, url, locale=locale)
+            return
+
+        file_id: str | None = None
+        used_video_note_file_id = False
+        prepared_inline_note_path: Path | None = None
+        if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
+            prepared_inline_note_path = await prepare_video_note(path)
+            note_source = prepared_inline_note_path or path
+            file_id = await upload_video_note_to_cache_or_user(
+                context.bot,
+                note_source,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
+            used_video_note_file_id = file_id is not None
+
+        if file_id is None:
+            file_id = await upload_video_to_cache_or_user(
+                context.bot,
+                path,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
+        if file_id is None:
+            await answer_inline_unavailable(q, url, locale=locale)
+            return
+
+        s = get_settings()
+        caption_payload = build_caption_payload(
+            base_caption=(meta.caption if prefs.send_original_caption else None),
+            include_original_link=prefs.send_original_caption and s.send_original_link,
+            original_url=url,
+            link_text=t(locale, "original_link_text"),
+            locale=locale,
+        )
+        try:
+            await answer_inline_cached_video(
+                q,
+                file_id=file_id,
+                title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
+                description=meta.description,
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                locale=locale,
+            )
+        except TelegramError:
+            if not used_video_note_file_id:
+                raise
+            fallback_file_id = await upload_video_to_cache_or_user(
+                context.bot,
+                path,
+                cache_chat_id=cache_id,
+                user_id=user_id,
+            )
+            if fallback_file_id is None:
+                await answer_inline_unavailable(q, url, locale=locale)
+                return
+            await answer_inline_cached_video(
+                q,
+                file_id=fallback_file_id,
+                title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
+                description=meta.description,
+                caption=caption_payload.text,
+                caption_entities=caption_payload.entities,
+                locale=locale,
+            )
+        finally:
+            if prepared_inline_note_path and prepared_inline_note_path != path:
+                try:
+                    prepared_inline_note_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    finally:
+        service.cleanup_result(result)

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import uuid
+
 from telegram import InlineQueryResultArticle, InputTextMessageContent, Message, Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
 from app.application.errors import DownloadError
 from app.application.user_preferences_service import UserPreferencesService
-from app.presentation.telegram.i18n import map_download_error_to_message, t
+from app.presentation.i18n import map_download_error_to_message, t
 
 logger = logging.getLogger(__name__)
 

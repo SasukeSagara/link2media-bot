@@ -1,6 +1,6 @@
 import pytest
 
-from app.infrastructure.queue.download_queue import DownloadQueue
+from app.infrastructure.queue import DownloadQueue
 
 
 @pytest.mark.asyncio

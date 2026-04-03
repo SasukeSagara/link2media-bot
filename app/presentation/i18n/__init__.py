@@ -1,4 +1,4 @@
-"""Загрузка i18n-локалей из JSON-файлов."""
+"""Строки интерфейса приложения (JSON-локали), не привязаны к Telegram API."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from app.application.errors import (
     SourceUnsupportedError,
 )
 
-_LOCALES_DIR = Path(__file__).with_name("locales")
+_LOCALES_DIR = Path(__file__).resolve().parent / "locales"
 
 
 def normalize_locale_code(value: str | None) -> str | None:
@@ -71,6 +71,53 @@ def t(locale: str, key: str, **kwargs: Any) -> str:
     fallback_messages = fallback.get("messages", {})
     template = current_messages.get(key) or fallback_messages.get(key) or key
     return template.format(**kwargs) if kwargs else template
+
+
+def effective_locale_for_telegram_user(telegram_language_code: str | None) -> str:
+    """Локаль UI для пользователя без сохранённых prefs (отказ в доступе и т.п.)."""
+    from app.config import get_settings
+
+    settings = get_settings()
+    supported = settings.supported_locales
+    cand = normalize_locale_code(telegram_language_code)
+    if cand and cand in supported:
+        return cand
+    d = normalize_locale_code(settings.default_locale) or "en"
+    if d in supported:
+        return d
+    return sorted(supported)[0] if supported else "en"
+
+
+def _ru_files_word_plural_key(n: int) -> str:
+    """Ключ messages.* для формы слова «файл» (рус. правила 1/2–4/5+)."""
+    n_abs = abs(int(n)) % 100
+    if 11 <= n_abs <= 14:
+        return "files_word_many"
+    n1 = n_abs % 10
+    if n1 == 1:
+        return "files_word_one"
+    if 2 <= n1 <= 4:
+        return "files_word_few"
+    return "files_word_many"
+
+
+def inline_gallery_hint_title(locale: str, count: int) -> str:
+    """Заголовок inline-подсказки для альбома (корректное склонение для ru)."""
+    loc = normalize_locale_code(locale) or "en"
+    if count == 1:
+        return t(loc, "inline_gallery_title_one")
+    if loc == "ru":
+        wkey = _ru_files_word_plural_key(count)
+        word = t("ru", wkey)
+        return t("ru", "inline_gallery_title_album", count=count, word=word)
+    return t(loc, "inline_gallery_title_many", count=count)
+
+
+def inline_gallery_hint_description(locale: str, count: int) -> str:
+    loc = normalize_locale_code(locale) or "en"
+    if count == 1:
+        return t(loc, "inline_gallery_desc_one")
+    return t(loc, "inline_gallery_desc_many")
 
 
 def map_download_error_to_message(exc: Exception, locale: str) -> str:
