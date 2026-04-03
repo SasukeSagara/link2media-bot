@@ -17,7 +17,7 @@ from telegram import (
     Message,
     MessageEntity,
 )
-from telegram.error import Forbidden, TelegramError
+from telegram.error import BadRequest, Forbidden, TelegramError
 
 from app.config import get_settings
 from app.infrastructure.media_cache.resolve import MEDIA_CACHE_PROFILE_GALLERY
@@ -29,6 +29,34 @@ from app.presentation.i18n import (
 
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
+# Bot API: InlineQueryResult*.description до 512 символов.
+_INLINE_DESC_MAX_LEN = 512
+
+
+def _inline_description_for_api(text: str | None) -> str | None:
+    if not text:
+        return None
+    s = text.strip()
+    if len(s) <= _INLINE_DESC_MAX_LEN:
+        return s
+    return s[: _INLINE_DESC_MAX_LEN - 1].rstrip() + "…"
+
+
+async def answer_inline_query_safe(query, results, **kwargs) -> bool:
+    """answerInlineQuery; при истёкшем query id не роняем обработчик update."""
+    try:
+        await query.answer(results, **kwargs)
+        return True
+    except BadRequest as e:
+        low = str(e).lower()
+        if (
+            "query is too old" in low
+            or "query_id_invalid" in low
+            or "response timeout expired" in low
+        ):
+            logger.warning("inline_query: ответ отклонён (истёк срок или неверный id): %s", e)
+            return False
+        raise
 
 
 class GallerySendResult(NamedTuple):
@@ -192,7 +220,8 @@ async def send_gallery_to_message(
 
 
 async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -207,7 +236,8 @@ async def answer_inline_timeout(query, url: str, *, locale: str) -> None:
 
 
 async def answer_inline_gallery_hint(query, url: str, count: int, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -222,7 +252,8 @@ async def answer_inline_gallery_hint(query, url: str, count: int, *, locale: str
 
 
 async def answer_inline_unavailable(query, url: str, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -237,7 +268,8 @@ async def answer_inline_unavailable(query, url: str, *, locale: str) -> None:
 
 
 async def answer_inline_video_too_large(query, url: str, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -252,7 +284,8 @@ async def answer_inline_video_too_large(query, url: str, *, locale: str) -> None
 
 
 async def answer_inline_download_failed(query, url: str, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -274,7 +307,8 @@ async def answer_inline_user_error_message(
 ) -> None:
     """Сообщение об ошибке скачивания в inline (текст из map_download_error_to_message)."""
     desc = error_message if len(error_message) <= 120 else f"{error_message[:117]}..."
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -289,7 +323,8 @@ async def answer_inline_user_error_message(
 
 
 async def answer_inline_empty_query(query, *, locale: str) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),
@@ -315,13 +350,14 @@ async def answer_inline_cached_video(
     *,
     locale: str,
 ) -> None:
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultCachedVideo(
                 id=str(uuid.uuid4())[:64],
                 video_file_id=file_id,
                 title=title[:120],
-                description=description,
+                description=_inline_description_for_api(description),
                 caption=caption,
                 caption_entities=caption_entities,
             )
@@ -342,11 +378,37 @@ async def answer_inline_cached_gallery(
     caption_entities: tuple[MessageEntity, ...] = (),
     locale: str,
 ) -> None:
-    """Несколько CachedPhoto по file_id из SQLite (без повторной загрузки файлов)."""
+    """Карусель: статья «как получить весь альбом» + по CachedPhoto на слайд.
+
+    Bot API не даёт одному inline-результату отправить медиагруппу — только один файл
+    за выбор. Отдельные фото остаются, чтобы можно было вставить один кадр.
+    """
     if not file_ids:
         await answer_inline_download_failed(query, url, locale=locale)
         return
     results: list[Any] = []
+    n = len(file_ids)
+    if n >= 2:
+        bot_username = (query.get_bot().username or "bot").lstrip("@")
+        article_id = str(uuid.uuid4())[:64]
+        results.append(
+            InlineQueryResultArticle(
+                id=article_id,
+                title=t(locale, "inline_gallery_whole_album_title", count=n)[:64],
+                description=t(locale, "inline_gallery_whole_album_subtitle")[:120],
+                input_message_content=InputTextMessageContent(
+                    message_text=t(
+                        locale,
+                        "inline_gallery_whole_album_message",
+                        count=n,
+                        bot=bot_username,
+                        url=url,
+                    ),
+                    disable_web_page_preview=True,
+                ),
+            )
+        )
+    desc0 = _inline_description_for_api(description) if description else None
     for idx, fid in enumerate(file_ids):
         tid = str(uuid.uuid4())[:64]
         results.append(
@@ -354,12 +416,12 @@ async def answer_inline_cached_gallery(
                 id=tid,
                 photo_file_id=fid,
                 title=(title[:120] if idx == 0 else f"{title[:80]} ({idx + 1})"),
-                description=description if idx == 0 else None,
+                description=desc0 if idx == 0 else None,
                 caption=caption if idx == 0 else None,
                 caption_entities=caption_entities if idx == 0 else (),
             )
         )
-    await query.answer(results, cache_time=0, is_personal=True)
+    await answer_inline_query_safe(query, results, cache_time=0, is_personal=True)
 
 
 async def upload_video_to_cache_or_user(

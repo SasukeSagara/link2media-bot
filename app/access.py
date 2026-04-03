@@ -8,6 +8,7 @@ from telegram import InlineQueryResultArticle, InputTextMessageContent, Update
 
 from app.config import get_settings
 from app.presentation.i18n import effective_locale_for_telegram_user, t
+from app.presentation.telegram.delivery import answer_inline_query_safe
 
 
 def is_user_allowed(user_id: int | None) -> bool:
@@ -32,7 +33,8 @@ async def deny_inline_answer(query) -> None:
     loc = effective_locale_for_telegram_user(
         query.from_user.language_code if query.from_user else None
     )
-    await query.answer(
+    await answer_inline_query_safe(
+        query,
         [
             InlineQueryResultArticle(
                 id=str(uuid.uuid4()),

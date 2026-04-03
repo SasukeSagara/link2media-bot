@@ -118,3 +118,19 @@ def test_resolve_plain_user_single_gallery_before_miss_video_note_only() -> None
     assert hit is not None
     assert hit.profile == MEDIA_CACHE_PROFILE_GALLERY
     assert hit.file_ids == ("only",)
+
+
+def test_resolve_includes_caption_from_cache_row() -> None:
+    r = _repo()
+    pv = "1"
+    h = _h()
+    r.put(
+        h,
+        MEDIA_CACHE_PROFILE_VIDEO,
+        pv,
+        ("vid",),
+        caption="Реальная подпись поста",
+    )
+    hit = resolve_media_cache_hit(r, _URL, pv, prefer_video_note=False)
+    assert hit is not None
+    assert hit.caption == "Реальная подпись поста"

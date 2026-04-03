@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Any
 
 from app.config import get_settings
 from app.domain.download_result import DownloadResult
 from app.domain.policies import collect_image_only_formats, formats_have_video
-from app.domain.video_meta import build_video_meta
+from app.domain.video_meta import VideoMeta, build_video_meta
 from app.infrastructure.downloader.tiktok_fallback import (
     build_video_meta_with_tiktok_page_html,
     download_tiktok_photo_page,
@@ -24,6 +26,63 @@ from app.infrastructure.downloader.ytdlp_client import download_image_formats, e
 from app.infrastructure.downloader.ytdlp_core import download_ytdlp_core
 
 logger = logging.getLogger(__name__)
+
+
+def _merge_parallel_carousel_branches(
+    html_paths: list[Path],
+    html_meta: VideoMeta,
+    ytdlp_paths: list[Path],
+    ytdlp_info: dict[str, Any] | None,
+) -> tuple[list[Path], VideoMeta]:
+    """Две ветки уже отработали параллельно; выбираем набор с большим числом файлов (как _prefer_*)."""
+    h_ok = [p for p in html_paths if p.exists()]
+    y_ok = list(ytdlp_paths)
+    if len(y_ok) > len(h_ok):
+        logger.info(
+            "TikTok carousel: параллель — выбран yt-dlp (%s > %s кадров)",
+            len(y_ok),
+            len(h_ok),
+        )
+        if ytdlp_info:
+            return y_ok, build_video_meta(ytdlp_info)
+        return y_ok, html_meta if h_ok else VideoMeta.fallback()
+    if h_ok:
+        logger.info(
+            "TikTok carousel: параллель — выбран HTML (%s кадров)",
+            len(h_ok),
+        )
+        return h_ok, html_meta
+    if y_ok:
+        if ytdlp_info:
+            return y_ok, build_video_meta(ytdlp_info)
+        return y_ok, VideoMeta.fallback()
+    return [], VideoMeta.fallback()
+
+
+def _parallel_html_photo_page(url: str, subdir: Path) -> tuple[list[Path], VideoMeta]:
+    subdir.mkdir(parents=True, exist_ok=True)
+    try:
+        return download_tiktok_photo_page(url, subdir)
+    except Exception:
+        logger.exception("TikTok: параллельная ветка HTML photo-page")
+        return [], VideoMeta.fallback()
+
+
+def _parallel_ytdlp_carousel_images(
+    ytdlp_url: str, subdir: Path
+) -> tuple[list[Path], dict[str, Any] | None]:
+    subdir.mkdir(parents=True, exist_ok=True)
+    try:
+        info = extract_info(ytdlp_url)
+        if not info:
+            return [], None
+        if not collect_image_only_formats(info):
+            return [], info
+        paths = download_image_formats(info, subdir)
+        return [p for p in paths if p.exists()], info
+    except Exception:
+        logger.debug("TikTok: параллельная ветка yt-dlp images", exc_info=True)
+        return [], None
 
 
 def _prefer_tiktok_carousel_downloads(
@@ -80,10 +139,19 @@ class TikTokSource:
 
         if is_tt_photo:
             logger.warning("TikTok photo precheck: url=%s", normalized_url)
-            paths, meta = download_tiktok_photo_page(normalized_url, out_dir)
             ytu = tiktok_photo_url_to_video_url(normalized_url)
-            paths = _prefer_tiktok_carousel_downloads(
-                paths, ytdlp_item_url=ytu, out_dir=out_dir
+            sub_html = out_dir / "_tt_parallel_html"
+            sub_ytdlp = out_dir / "_tt_parallel_ytdlp"
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_html = pool.submit(
+                    _parallel_html_photo_page, normalized_url, sub_html
+                )
+                f_ytdlp = pool.submit(_parallel_ytdlp_carousel_images, ytu, sub_ytdlp)
+                wait((f_html, f_ytdlp))
+                paths_h, meta_h = f_html.result()
+                paths_y, info_y = f_ytdlp.result()
+            paths, meta = _merge_parallel_carousel_branches(
+                paths_h, meta_h, paths_y, info_y
             )
             if paths:
                 return DownloadResult.gallery(paths, meta)

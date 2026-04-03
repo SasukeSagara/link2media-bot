@@ -41,6 +41,7 @@ from app.infrastructure.media_cache import (
     media_url_fingerprint,
     resolve_media_cache_hit,
 )
+from app.infrastructure.media_cache.canonical import canonical_media_url
 from app.presentation.telegram.delivery import (
     answer_inline_cached_gallery,
     answer_inline_cached_video,
@@ -72,10 +73,18 @@ def _put_media_cache(
     pipeline_version: str,
     profile: str,
     file_ids: tuple[str, ...],
+    *,
+    caption: str | None = None,
 ) -> None:
     if repo is None or not file_ids:
         return
-    repo.put(media_url_fingerprint(url), profile, pipeline_version, file_ids)
+    repo.put(
+        media_url_fingerprint(url),
+        profile,
+        pipeline_version,
+        file_ids,
+        caption=caption,
+    )
 
 
 async def run_chat_url_flow(
@@ -118,7 +127,10 @@ async def run_chat_url_flow(
         def _caption_for_cache_hit(*, video_note: bool = False):
             base_caption = None
             if prefs.send_original_caption:
-                base_caption = tiktok_caption_from_page_or_oembed(url)
+                if hit.caption and hit.caption.strip():
+                    base_caption = hit.caption.strip()
+                else:
+                    base_caption = tiktok_caption_from_page_or_oembed(url)
             cap = build_caption_payload(
                 base_caption=base_caption,
                 include_original_link=prefs.send_original_caption and s.send_original_link,
@@ -216,10 +228,13 @@ async def run_chat_url_flow(
                 standalone=overflow_caption_separate_from_user_message(caption_payload),
             )
             if gallery_out is not None and gallery_out.first_message is not None:
+                n_paths = len(prepared.gallery_paths)
+                n_ids = len(gallery_out.file_ids)
+                ids_complete = n_ids == n_paths and n_ids > 0
                 if (
                     repo is not None
                     and gallery_paths_cacheable_as_photos(list(prepared.gallery_paths))
-                    and gallery_out.file_ids
+                    and ids_complete
                 ):
                     _put_media_cache(
                         repo,
@@ -227,6 +242,22 @@ async def run_chat_url_flow(
                         pv,
                         MEDIA_CACHE_PROFILE_GALLERY,
                         gallery_out.file_ids,
+                        caption=result.meta.caption,
+                    )
+                    logger.info(
+                        "chat: кеш PUT gallery slides=%s key=%s…",
+                        n_ids,
+                        media_url_fingerprint(url)[:16],
+                    )
+                elif (
+                    repo is not None
+                    and gallery_paths_cacheable_as_photos(list(prepared.gallery_paths))
+                    and not ids_complete
+                ):
+                    logger.warning(
+                        "chat: gallery не записана в кеш: file_ids=%s слайдов=%s",
+                        n_ids,
+                        n_paths,
                     )
                 await send_caption_reply_to(gallery_out.first_message, caption_payload)
                 await delete_user_link_message(msg)
@@ -308,6 +339,7 @@ async def run_chat_url_flow(
                         pv,
                         MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK,
                         (sent_fb.video.file_id,),
+                        caption=result.meta.caption,
                     )
                 _flow_done(True, "ok")
             finally:
@@ -332,6 +364,7 @@ async def run_chat_url_flow(
                         pv,
                         MEDIA_CACHE_PROFILE_VIDEO_NOTE,
                         (sent_note.video_note.file_id,),
+                        caption=result.meta.caption,
                     )
                 _flow_done(True, "ok")
         else:
@@ -363,7 +396,12 @@ async def run_chat_url_flow(
             await delete_user_link_message(msg)
             if sent_v.video:
                 _put_media_cache(
-                    repo, url, pv, MEDIA_CACHE_PROFILE_VIDEO, (sent_v.video.file_id,)
+                    repo,
+                    url,
+                    pv,
+                    MEDIA_CACHE_PROFILE_VIDEO,
+                    (sent_v.video.file_id,),
+                    caption=result.meta.caption,
                 )
             _flow_done(True, "ok")
     except FileTooLargeError:
@@ -408,19 +446,45 @@ async def run_inline_query_flow(
     hit = resolve_media_cache_hit(
         repo, url, pv, prefer_video_note=prefs.prefer_video_note
     )
+    fp_short = media_url_fingerprint(url)[:16]
+    canon_u = canonical_media_url(url)
     if hit is not None:
+        logger.info(
+            "inline: кеш HIT profile=%s items=%s caption=%s key=%s…",
+            hit.profile,
+            len(hit.file_ids),
+            bool(hit.caption),
+            fp_short,
+        )
+    else:
+        logger.info(
+            "inline: кеш MISS key=%s… repo=%s canon=%s",
+            fp_short,
+            "on" if repo is not None else "off",
+            canon_u if len(canon_u) <= 160 else canon_u[:157] + "…",
+        )
+
+    if hit is not None:
+        title_fb = t(locale, "inline_cached_video_title_fallback")
+        cap_hit = (hit.caption or "").strip() or None
+        if cap_hit:
+            title = cap_hit.split("\n", 1)[0][:120]
+        else:
+            oet = (tiktok_oembed_title(normalize_input_url(url)) or "").strip() or None
+            title = (oet[:120] if oet else title_fb)[:120]
+
         base_caption = None
         if prefs.send_original_caption:
-            base_caption = tiktok_caption_from_page_or_oembed(url)
+            base_caption = cap_hit or tiktok_caption_from_page_or_oembed(url)
+
         caption_payload = build_caption_payload(
             base_caption=base_caption,
             include_original_link=prefs.send_original_caption and s.send_original_link,
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
+            for_inline=True,
         )
-        nu = normalize_input_url(url)
-        title = (tiktok_oembed_title(nu) or t(locale, "inline_cached_video_title_fallback"))[:120]
         h = media_url_fingerprint(url)
         try:
             if hit.profile == MEDIA_CACHE_PROFILE_GALLERY:
@@ -429,7 +493,7 @@ async def run_inline_query_flow(
                     list(hit.file_ids),
                     url=url,
                     title=title,
-                    description=None,
+                    description=cap_hit,
                     caption=caption_payload.text,
                     caption_entities=caption_payload.entities,
                     locale=locale,
@@ -439,7 +503,7 @@ async def run_inline_query_flow(
                     q,
                     file_id=hit.file_ids[0],
                     title=title,
-                    description=None,
+                    description=cap_hit,
                     caption=caption_payload.text,
                     caption_entities=caption_payload.entities,
                     locale=locale,
@@ -450,12 +514,16 @@ async def run_inline_query_flow(
             if repo is not None:
                 repo.delete(h, hit.profile, pv)
 
+    logger.info(
+        "inline: загрузка (кеш пустой) timeout=%.1fs",
+        s.inline_timeout_sec,
+    )
     try:
         result = await service.download_with_timeout(
             source,
             url,
             inline=True,
-            timeout_sec=get_settings().inline_timeout_sec,
+            timeout_sec=s.inline_timeout_sec,
             user_id=q.from_user.id,
         )
     except DownloadTimeoutError:
@@ -488,6 +556,7 @@ async def run_inline_query_flow(
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
+            for_inline=True,
         )
         title = (meta.title or t(locale, "inline_cached_video_title_fallback"))[:120]
         file_ids: list[str] = []
@@ -502,14 +571,26 @@ async def run_inline_query_flow(
                 file_ids.append(fid)
         try:
             if len(file_ids) == len(paths) and repo is not None:
-                _put_media_cache(repo, url, pv, MEDIA_CACHE_PROFILE_GALLERY, tuple(file_ids))
+                _put_media_cache(
+                    repo,
+                    url,
+                    pv,
+                    MEDIA_CACHE_PROFILE_GALLERY,
+                    tuple(file_ids),
+                    caption=meta.caption,
+                )
+                logger.info(
+                    "inline: кеш PUT gallery slides=%s key=%s…",
+                    len(file_ids),
+                    media_url_fingerprint(url)[:16],
+                )
             if file_ids:
                 await answer_inline_cached_gallery(
                     q,
                     file_ids,
                     url=url,
                     title=title,
-                    description=meta.description,
+                    description=meta.caption,
                     caption=caption_payload.text,
                     caption_entities=caption_payload.entities,
                     locale=locale,
@@ -577,13 +658,14 @@ async def run_inline_query_flow(
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
+            for_inline=True,
         )
         try:
             await answer_inline_cached_video(
                 q,
                 file_id=file_id,
                 title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
-                description=meta.description,
+                description=meta.caption,
                 caption=caption_payload.text,
                 caption_entities=caption_payload.entities,
                 locale=locale,
@@ -596,6 +678,7 @@ async def run_inline_query_flow(
                         pv,
                         MEDIA_CACHE_PROFILE_VIDEO_NOTE,
                         (file_id,),
+                        caption=meta.caption,
                     )
                 else:
                     _put_media_cache(
@@ -604,6 +687,7 @@ async def run_inline_query_flow(
                         pv,
                         MEDIA_CACHE_PROFILE_VIDEO,
                         (file_id,),
+                        caption=meta.caption,
                     )
             _flow_done(True, "ok")
         except TelegramError:
@@ -623,7 +707,7 @@ async def run_inline_query_flow(
                 q,
                 file_id=fallback_file_id,
                 title=(meta.title or t(locale, "inline_cached_video_title_fallback")),
-                description=meta.description,
+                description=meta.caption,
                 caption=caption_payload.text,
                 caption_entities=caption_payload.entities,
                 locale=locale,
@@ -635,6 +719,7 @@ async def run_inline_query_flow(
                     pv,
                     MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK,
                     (fallback_file_id,),
+                    caption=meta.caption,
                 )
             _flow_done(True, "ok")
         finally:

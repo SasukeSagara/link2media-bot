@@ -3,6 +3,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from app.domain.video_meta import VideoMeta
 from app.infrastructure.sources import tiktok as tiktok_mod
 
 
@@ -56,3 +57,54 @@ def test_prefer_tiktok_carousel_downloads_keeps_html_when_richer(
             out_dir=tmp_path,
         )
     assert len(out) == 2
+
+
+def test_merge_parallel_carousel_ytdlp_wins_more_frames(tmp_path: Path) -> None:
+    h1 = tmp_path / "h.jpg"
+    h1.write_bytes(b"x")
+    y0 = tmp_path / "y0.jpg"
+    y1 = tmp_path / "y1.jpg"
+    y0.write_bytes(b"a")
+    y1.write_bytes(b"b")
+    meta_h = VideoMeta(title="html")
+    info_y = {"title": "yt", "description": "cap\nmore"}
+    paths, meta = tiktok_mod._merge_parallel_carousel_branches(
+        [h1], meta_h, [y0, y1], info_y
+    )
+    assert paths == [y0, y1]
+    assert "yt" in meta.title or meta.caption
+
+
+def test_merge_parallel_carousel_html_wins_when_equal_or_more(tmp_path: Path) -> None:
+    p1 = tmp_path / "a.jpg"
+    p2 = tmp_path / "b.jpg"
+    p1.write_bytes(b"1")
+    p2.write_bytes(b"2")
+    meta_h = VideoMeta(title="from html")
+    y0 = tmp_path / "y0.jpg"
+    y0.write_bytes(b"y")
+    info_y = {"title": "y"}
+    paths, meta = tiktok_mod._merge_parallel_carousel_branches(
+        [p1, p2], meta_h, [y0], info_y
+    )
+    assert paths == [p1, p2]
+    assert meta.title == "from html"
+
+
+def test_merge_parallel_carousel_only_ytdlp(tmp_path: Path) -> None:
+    y0 = tmp_path / "y0.jpg"
+    y0.write_bytes(b"y")
+    info_y = {"title": "solo"}
+    paths, meta = tiktok_mod._merge_parallel_carousel_branches(
+        [], VideoMeta.fallback(), [y0], info_y
+    )
+    assert paths == [y0]
+    assert meta.title
+
+
+def test_merge_parallel_carousel_empty() -> None:
+    paths, meta = tiktok_mod._merge_parallel_carousel_branches(
+        [], VideoMeta(title="x"), [], None
+    )
+    assert paths == []
+    assert meta.title == "Video"

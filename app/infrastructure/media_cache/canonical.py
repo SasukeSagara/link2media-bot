@@ -6,6 +6,9 @@ import hashlib
 import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+# Один и тот же aweme: в кеше не разводим /@u/photo/<id> и /@u/video/<id>.
+_TIKTOK_PHOTO_ID_IN_PATH = re.compile(r"/photo/(\d+)(?=/|$|\?|#)", re.IGNORECASE)
+
 # Частые трекинг-параметры (не влияют на ресурс).
 _STRIP_QUERY_KEYS = frozenset(
     k.lower()
@@ -35,9 +38,17 @@ def canonical_media_url(url: str) -> str:
     netloc = (p.netloc or "").lower()
     if netloc.startswith("www."):
         netloc = netloc[4:]
+    if netloc == "m.tiktok.com":
+        netloc = "tiktok.com"
     path = p.path or ""
     if path != "/" and path.endswith("/"):
         path = path.rstrip("/")
+    # Короткие домены не трогаем: иной путь до разворота редиректа.
+    host = netloc.split(":")[0]
+    if (host == "tiktok.com" or host.endswith(".tiktok.com")) and not host.startswith(
+        ("vm.", "vt.")
+    ):
+        path = _TIKTOK_PHOTO_ID_IN_PATH.sub(r"/video/\1", path)
     q = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k.lower() not in _STRIP_QUERY_KEYS]
     q.sort(key=lambda x: x[0].lower())
     new_query = urlencode(q)

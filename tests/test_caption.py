@@ -1,6 +1,8 @@
 from telegram import MessageEntity
 
 from app.presentation.telegram.caption import (
+    _TELEGRAM_MEDIA_CAPTION_UTF16,
+    _utf16_len,
     build_caption_payload,
     caption_plain_and_entities,
     plain_text_entities,
@@ -56,6 +58,36 @@ def test_build_caption_payload_long_text_continuation() -> None:
     assert payload.text is None
     assert payload.continuation
     assert "".join(p[0] for p in payload.continuation) == body
+
+
+def test_build_caption_payload_for_inline_truncates_long_base() -> None:
+    body = "x" * 1500
+    payload = build_caption_payload(
+        base_caption=body,
+        include_original_link=False,
+        original_url="",
+        link_text="",
+        for_inline=True,
+    )
+    assert payload.text is not None
+    assert payload.text.endswith("…")
+    assert not payload.continuation
+    assert _utf16_len(payload.text) <= _TELEGRAM_MEDIA_CAPTION_UTF16
+
+
+def test_build_caption_payload_for_inline_truncates_long_with_link() -> None:
+    url = "https://example.com/" + "a" * 800
+    body = "y" * 600
+    payload = build_caption_payload(
+        base_caption=body,
+        include_original_link=True,
+        original_url=url,
+        link_text="Open",
+        for_inline=True,
+    )
+    assert payload.text is not None
+    assert not payload.continuation
+    assert _utf16_len(payload.text) <= _TELEGRAM_MEDIA_CAPTION_UTF16
 
 
 def test_caption_plain_and_entities_html_bold() -> None:

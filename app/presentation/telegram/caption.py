@@ -375,6 +375,22 @@ class CaptionPayload:
     continuation: tuple[tuple[str, tuple[MessageEntity, ...]], ...] = ()
 
 
+def _caption_payload_truncated_for_inline(
+    full_plain: str, *, media_max_utf16: int
+) -> CaptionPayload:
+    """Inline-результат: одна подпись к медиа, без отдельных reply — усечение с «…», без entities."""
+    s = full_plain.strip()
+    if not s:
+        return CaptionPayload(text=None, entities=(), continuation=())
+    ell = "…"
+    ell_u = _utf16_len(ell)
+    if _utf16_len(s) <= media_max_utf16:
+        return CaptionPayload(text=s, entities=(), continuation=())
+    head, _ = _utf16_truncate(s, media_max_utf16 - ell_u)
+    out = (head + ell) if head else ell
+    return CaptionPayload(text=out, entities=(), continuation=())
+
+
 def build_caption_payload(
     *,
     base_caption: str | None,
@@ -384,6 +400,7 @@ def build_caption_payload(
     locale: str = "en",
     media_max_utf16: int = _TELEGRAM_MEDIA_CAPTION_UTF16,
     continuation_max_utf16: int = _TELEGRAM_MESSAGE_UTF16,
+    for_inline: bool = False,
 ) -> CaptionPayload:
     """
     Собирает подпись: форматирование plain text + опциональная ссылка на оригинал.
@@ -392,6 +409,9 @@ def build_caption_payload(
     Если нет — подпись к медиа пустая (text=None), весь текст в continuation
     (отправлять отдельными сообщениями, reply на сообщение с контентом).
     Для длинного текста со ссылкой в continuation подставляем сам URL — его подхватит entity url.
+
+    for_inline: для InlineQuery нельзя отправить continuation отдельными сообщениями — при переполнении
+    подпись усечь до лимита медиа (форматирование и TEXT_LINK снимаются, чтобы не ломать смещения).
     """
     base = (base_caption or "").strip()
     url = (original_url or "").strip()
@@ -406,6 +426,10 @@ def build_caption_payload(
         full, ent = caption_plain_and_entities(base)
         if _utf16_len(full) <= media_max_utf16:
             return CaptionPayload(text=full, entities=ent, continuation=())
+        if for_inline:
+            return _caption_payload_truncated_for_inline(
+                full, media_max_utf16=media_max_utf16
+            )
         return CaptionPayload(
             text=None,
             entities=(),
@@ -429,6 +453,10 @@ def build_caption_payload(
         return CaptionPayload(text=full_with_label, entities=ent, continuation=())
 
     full_for_messages = f"{plain}{sep}{url}"
+    if for_inline:
+        return _caption_payload_truncated_for_inline(
+            full_for_messages, media_max_utf16=media_max_utf16
+        )
     extra = plain_text_entities(full_for_messages)
     cont_ent = _merge_entities_no_utf16_overlap(ent_base, extra, full_for_messages)
     return CaptionPayload(

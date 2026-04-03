@@ -15,10 +15,11 @@ MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK = "video_note_fallback_video"
 
 @dataclass(frozen=True)
 class MediaCacheHit:
-    """Найденная запись: профиль доставки и file_id в порядке отправки."""
+    """Профиль, file_id и сохранённая подпись (как VideoMeta.caption)."""
 
     profile: str
     file_ids: tuple[str, ...]
+    caption: str | None = None
 
 
 def resolve_media_cache_hit(
@@ -46,33 +47,61 @@ def resolve_media_cache_hit(
         return None
     h = media_url_fingerprint(url)
 
-    def get(profile: str) -> list[str] | None:
-        raw = repo.get(h, profile, pipeline_version)
-        return raw if raw else None
+    def get(profile: str):
+        rec = repo.get(h, profile, pipeline_version)
+        if rec is None or not rec.file_ids:
+            return None
+        return rec
 
     gv = get(MEDIA_CACHE_PROFILE_GALLERY)
     vv = get(MEDIA_CACHE_PROFILE_VIDEO)
     vn = get(MEDIA_CACHE_PROFILE_VIDEO_NOTE)
     vfb = get(MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK)
 
-    if gv and len(gv) >= 2:
-        return MediaCacheHit(MEDIA_CACHE_PROFILE_GALLERY, tuple(gv))
+    if gv and len(gv.file_ids) >= 2:
+        return MediaCacheHit(
+            MEDIA_CACHE_PROFILE_GALLERY,
+            tuple(gv.file_ids),
+            gv.caption,
+        )
 
     if prefer_video_note:
-        if vn and len(vn) == 1:
-            return MediaCacheHit(MEDIA_CACHE_PROFILE_VIDEO_NOTE, tuple(vn))
-        if vfb and len(vfb) == 1:
+        if vn and len(vn.file_ids) == 1:
             return MediaCacheHit(
-                MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK, tuple(vfb)
+                MEDIA_CACHE_PROFILE_VIDEO_NOTE,
+                tuple(vn.file_ids),
+                vn.caption,
             )
-        if vv and len(vv) == 1:
-            return MediaCacheHit(MEDIA_CACHE_PROFILE_VIDEO, tuple(vv))
-        if gv and len(gv) == 1:
-            return MediaCacheHit(MEDIA_CACHE_PROFILE_GALLERY, tuple(gv))
+        if vfb and len(vfb.file_ids) == 1:
+            return MediaCacheHit(
+                MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK,
+                tuple(vfb.file_ids),
+                vfb.caption,
+            )
+        if vv and len(vv.file_ids) == 1:
+            return MediaCacheHit(
+                MEDIA_CACHE_PROFILE_VIDEO,
+                tuple(vv.file_ids),
+                vv.caption,
+            )
+        if gv and len(gv.file_ids) == 1:
+            return MediaCacheHit(
+                MEDIA_CACHE_PROFILE_GALLERY,
+                tuple(gv.file_ids),
+                gv.caption,
+            )
         return None
 
-    if vv and len(vv) == 1:
-        return MediaCacheHit(MEDIA_CACHE_PROFILE_VIDEO, tuple(vv))
-    if gv and len(gv) == 1:
-        return MediaCacheHit(MEDIA_CACHE_PROFILE_GALLERY, tuple(gv))
+    if vv and len(vv.file_ids) == 1:
+        return MediaCacheHit(
+            MEDIA_CACHE_PROFILE_VIDEO,
+            tuple(vv.file_ids),
+            vv.caption,
+        )
+    if gv and len(gv.file_ids) == 1:
+        return MediaCacheHit(
+            MEDIA_CACHE_PROFILE_GALLERY,
+            tuple(gv.file_ids),
+            gv.caption,
+        )
     return None

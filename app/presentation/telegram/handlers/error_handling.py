@@ -16,6 +16,7 @@ from app.presentation.i18n import (
     map_download_error_to_message,
     t,
 )
+from app.presentation.telegram.delivery import answer_inline_query_safe
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ async def on_application_error(update: object, context: ContextTypes.DEFAULT_TYP
         iq = update.inline_query
         if iq:
             desc = message_text if len(message_text) <= 120 else f"{message_text[:117]}..."
-            await iq.answer(
+            await answer_inline_query_safe(
+                iq,
                 [
                     InlineQueryResultArticle(
                         id=str(uuid.uuid4()),
