@@ -1,4 +1,4 @@
-"""Логика TikTokSource без сети."""
+"""TikTokSource logic without network."""
 
 from pathlib import Path
 from unittest.mock import patch

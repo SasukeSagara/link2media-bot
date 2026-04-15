@@ -1,26 +1,26 @@
 # Contributing
 
-Спасибо за вклад в проект.
+Thanks for contributing to this project.
 
-## Как начать
+## Getting started
 
-1. Форкните репозиторий и создайте ветку.
-2. Запустите проект локально.
-3. Перед PR прогоните тесты:
+1. Fork the repository and create a branch.
+2. Run the project locally.
+3. Run tests before opening a PR:
 
 ```bash
 uv run pytest
 ```
 
-## Что важно
+## What matters
 
-- Соблюдайте слоистую архитектуру (`presentation` / `application` / `domain` / `infrastructure`).
-- Не смешивайте транспорт и бизнес-логику.
-- На изменения поведения добавляйте тесты.
-- Обновляйте документацию при изменении конфигов и сценариев.
+- Follow the layered architecture (`presentation` / `application` / `domain` / `infrastructure`).
+- Do not mix transport and business logic.
+- Add tests when behavior changes.
+- Update documentation when configs or flows change.
 
-## Описание PR
+## PR description
 
-- Что и зачем изменено.
-- Как проверяли.
-- Какие риски и ограничения остались.
+- What changed and why.
+- How it was tested.
+- Remaining risks and limitations.

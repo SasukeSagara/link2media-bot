@@ -1,4 +1,4 @@
-"""Единая логика чтения кеша file_id по URL (чат и inline)."""
+"""Unified logic for reading cached file_id by URL (chat and inline)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ MEDIA_CACHE_PROFILE_VIDEO_NOTE_FALLBACK = "video_note_fallback_video"
 
 @dataclass(frozen=True)
 class MediaCacheHit:
-    """Профиль, file_id и сохранённая подпись (как VideoMeta.caption)."""
+    """Profile, file_id, and stored caption (as VideoMeta.caption)."""
 
     profile: str
     file_ids: tuple[str, ...]
@@ -30,18 +30,18 @@ def resolve_media_cache_hit(
     prefer_video_note: bool,
 ) -> MediaCacheHit | None:
     """
-    Выбор записи кеша для чата и inline с учётом prefer_video_note.
+    Choose cache record for chat and inline with prefer_video_note applied.
 
-    Галерея (карусель) одна и та же для всех. Для одного mp4 в кеше могут
-    сосуществовать профили video / video_note / video_note_fallback — какой
-    брать, зависит от настроек пользователя.
+    Gallery (carousel) profile is shared. For one mp4, cache can contain
+    video / video_note / video_note_fallback profiles at once; selection
+    depends on user preference.
 
-    При prefer_video_note=True: галерея ≥2 → video_note → fallback-видео
-    после отказа кружка → обычное видео → галерея из одного фото.
+    With prefer_video_note=True: gallery >=2 -> video_note -> fallback video
+    after note rejection -> regular video -> single-photo gallery.
 
-    При prefer_video_note=False: галерея ≥2 → обычное видео → галерея ×1;
-    кружок и fallback-кружка в кеше не используются (нужна новая загрузка
-    как обычного видео).
+    With prefer_video_note=False: gallery >=2 -> regular video -> single-photo gallery;
+    note and note-fallback cache entries are ignored (new regular video
+    upload is required).
     """
     if repo is None:
         return None

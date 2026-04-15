@@ -1,4 +1,4 @@
-"""Типизированные ошибки application-слоя и маппинг в user-facing тексты."""
+"""Typed application-layer errors and mapping to user-facing text."""
 
 from __future__ import annotations
 
@@ -6,67 +6,67 @@ from typing import ClassVar
 
 
 class DownloadError(Exception):
-    """Базовая ошибка сценария скачивания."""
+    """Base error for download flow."""
 
     metric_reason: ClassVar[str] = "download_unknown"
 
 
 class QueueOverloadedError(DownloadError):
-    """Очередь загрузок переполнена."""
+    """Download queue is overloaded."""
 
     metric_reason = "queue_overloaded"
 
 
 class QueueStoppedError(DownloadError):
-    """Очередь загрузок остановлена."""
+    """Download queue is stopped."""
 
     metric_reason = "queue_stopped"
 
 
 class DownloadTimeoutError(DownloadError):
-    """Истёк тайм-аут операции скачивания."""
+    """Download operation timed out."""
 
     metric_reason = "download_timeout"
 
 
 class ExtractionError(DownloadError):
-    """Не удалось извлечь или скачать контент по ссылке."""
+    """Failed to extract or download content by URL."""
 
     metric_reason = "extraction"
 
 
 class NetworkError(DownloadError):
-    """Сетевой сбой при обращении к внешнему источнику."""
+    """Network failure when accessing external source."""
 
     metric_reason = "network"
 
 
 class SourceUnsupportedError(DownloadError):
-    """Источник/ссылка не поддерживается извлекателем."""
+    """Source/URL is not supported by extractor."""
 
     metric_reason = "source_unsupported"
 
 
 class FileTooLargeError(DownloadError):
-    """Файл превышает лимит платформы."""
+    """File exceeds platform size limit."""
 
     metric_reason = "file_too_large"
 
 
 class UserPendingLimitError(DownloadError):
-    """Слишком много незавершённых загрузок у пользователя."""
+    """Too many pending downloads for user."""
 
     metric_reason = "user_pending_limit"
 
 
 class CircuitOpenError(DownloadError):
-    """Внешний загрузчик временно отключён (circuit breaker)."""
+    """External downloader is temporarily disabled (circuit breaker)."""
 
     metric_reason = "circuit_open"
 
 
 def download_error_metric_reason(exc: BaseException) -> str:
-    """Стабильная метка для метрик (Prometheus label)."""
+    """Stable metric label value (Prometheus label)."""
     if isinstance(exc, DownloadError):
         return type(exc).metric_reason
     return "unhandled"

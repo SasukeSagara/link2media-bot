@@ -1,4 +1,4 @@
-"""Команда /settings и callback-клавиатура."""
+"""/settings command and callback keyboard."""
 
 from __future__ import annotations
 

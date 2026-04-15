@@ -1,4 +1,4 @@
-"""Ограничение частоты запросов на пользователя (скользящее окно)."""
+"""Per-user request rate limiting (sliding window)."""
 
 from __future__ import annotations
 

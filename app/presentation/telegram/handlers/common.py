@@ -1,4 +1,4 @@
-"""Общие хелперы для хендлеров: prefs и локаль."""
+"""Shared helpers for handlers: prefs and locale."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from app.presentation.i18n import normalize_locale_code
 def prefs_service(context: ContextTypes.DEFAULT_TYPE) -> UserPreferencesService:
     svc = context.bot_data.get("user_preferences_service")
     if not isinstance(svc, UserPreferencesService):
-        raise RuntimeError("UserPreferencesService не инициализирован")
+        raise RuntimeError("UserPreferencesService is not initialized")
     return svc
 
 

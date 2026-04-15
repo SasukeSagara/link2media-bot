@@ -16,21 +16,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _queue_depth = Gauge(
-    "ttd_download_queue_depth",
-    "Текущий размер очереди задач скачивания (ожидают воркер).",
+    "l2m_download_queue_depth",
+    "Current download queue size (tasks waiting for worker).",
 )
 
 
 @dataclass
 class MetricsRuntimeState:
-    """Состояние рантайма для scrape и readiness (заполняется из post_init)."""
+    """Runtime state for scrape and readiness (filled from post_init)."""
 
     queue: DownloadQueue | None = None
 
 
 @dataclass
 class MetricsAdminServer:
-    """Фоновый ThreadingHTTPServer; при отсутствии порта не поднимается."""
+    """Background ThreadingHTTPServer; does not start when port is missing."""
 
     bind_host: str
     port: int

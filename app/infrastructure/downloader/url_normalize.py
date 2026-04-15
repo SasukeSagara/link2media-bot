@@ -1,4 +1,4 @@
-"""Нормализация URL без сайт-специфичных редиректов (TikTok short — в tiktok_fallback)."""
+"""URL normalization without site-specific redirects (TikTok short is in tiktok_fallback)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 
 def normalize_generic_url(url: str) -> str:
-    """Убирает хвостовой слэш пути и трекинг-параметры _r, _t из query."""
+    """Removes trailing path slash and tracking params _r, _t from query."""
     try:
         p = urlparse(url.strip())
     except Exception:

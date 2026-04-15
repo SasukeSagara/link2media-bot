@@ -1,4 +1,4 @@
-"""Доменные политики выбора формата результата скачивания."""
+"""Domain policies for selecting download result format."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 _IMAGE_EXTS = frozenset({"jpg", "jpeg", "png", "webp"})
-# Не считаем слайдами карусели явные видео/аудио контейнеры.
+# Do not treat explicit video/audio containers as carousel slides.
 _MEDIA_EXTS = frozenset(
     {"mp4", "webm", "mkv", "m4a", "mp3", "opus", "aac", "ts", "flv", "mov", "avi"}
 )
@@ -41,7 +41,7 @@ def formats_have_video(formats: list[dict[str, Any]]) -> bool:
 
 
 def collect_image_only_formats(info: dict[str, Any]) -> list[dict[str, Any]]:
-    """Форматы, похожие на отдельные изображения (без видеокодека)."""
+    """Formats that look like standalone images (without video codec)."""
     formats = info.get("formats") or []
     out: list[dict[str, Any]] = []
     seen_urls: set[str] = set()

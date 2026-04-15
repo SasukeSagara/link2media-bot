@@ -1,7 +1,7 @@
 [project]
-name = "tg-tiktok-downloader"
-version = "0.1.0"
-description = "Telegram-бот: TikTok по ссылке + inline"
+name = "link2media-bot"
+version = "1.0.0"
+description = "Telegram bot: Social Media by URL + inline"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,5 +15,5 @@ dependencies = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-markers = ["network: тесты с реальной сетью (не запускаются в CI по умолчанию)"]
+markers = ["network: tests with real network (not run in CI by default)"]
 addopts = ["-m", "not network"]

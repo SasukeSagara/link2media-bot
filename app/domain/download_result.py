@@ -1,4 +1,4 @@
-"""Результат загрузки: одно видео или набор файлов (альбом)."""
+"""Download result: single video or set of files (album)."""
 
 from __future__ import annotations
 

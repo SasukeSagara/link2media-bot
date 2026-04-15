@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     ports:
       - "${METRICS_HTTP_PORT:-9090}:9090"
-      # При USE_WEBHOOK=true сюда стучится Telegram; в режиме polling сокет не открыт
+      # With USE_WEBHOOK=true Telegram sends requests here; in polling mode this socket is not used
       - "${WEBHOOK_PORT:-8080}:8080"
     healthcheck:
       test:
@@ -21,7 +21,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 45s
-    # Переменные подставляются из .env рядом с compose (docker compose подхватывает сам)
+    # Variables are read from .env next to compose (docker compose loads it automatically)
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN in .env or export in shell}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -35,7 +35,7 @@ services:
       TELEGRAM_ALBUM_MAX: ${TELEGRAM_ALBUM_MAX:-10}
       NETWORK_RETRY_ATTEMPTS: ${NETWORK_RETRY_ATTEMPTS:-3}
       NETWORK_RETRY_BASE_DELAY_SEC: ${NETWORK_RETRY_BASE_DELAY_SEC:-0.5}
-      TEMP_DIR_PREFIX: ${TEMP_DIR_PREFIX:-ttd_job_}
+      TEMP_DIR_PREFIX: ${TEMP_DIR_PREFIX:-l2m_job_}
       ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
       SEND_ORIGINAL_CAPTION: ${SEND_ORIGINAL_CAPTION:-false}
       SEND_ORIGINAL_LINK: ${SEND_ORIGINAL_LINK:-false}

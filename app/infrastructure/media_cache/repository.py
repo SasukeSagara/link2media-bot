@@ -1,4 +1,4 @@
-"""SQLite: file_id по отпечатку URL и профилю доставки."""
+"""SQLite: file_id by URL fingerprint and delivery profile."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class SqliteMediaFileCacheRepository:
         if db_path == ":memory:":
             mem = uuid.uuid4().hex
             self._hold = sqlite3.connect(
-                f"file:ttd_mc_{mem}?mode=memory&cache=shared", uri=True
+                f"file:l2m_mc_{mem}?mode=memory&cache=shared", uri=True
             )
             self._init_schema_on(self._hold)
             self._hold.commit()
@@ -98,12 +98,13 @@ class SqliteMediaFileCacheRepository:
             return None
         legacy_desc = self._norm_text(row[1])
         cap = self._norm_text(row[2])
-        # Новые записи — только caption_text; старые могли иметь только description (VideoMeta).
+        # New records use caption_text only; legacy records could have description only (VideoMeta).
         merged = cap or legacy_desc
         try:
             data = json.loads(row[0])
             if isinstance(data, list) and all(isinstance(x, str) for x in data):
-                return MediaFileCacheEntry(list(data), merged)
+                file_ids = [x for x in data if isinstance(x, str)]
+                return MediaFileCacheEntry(file_ids, merged)
         except (json.JSONDecodeError, TypeError):
             return None
         return None

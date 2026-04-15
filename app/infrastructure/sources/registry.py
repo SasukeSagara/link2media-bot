@@ -1,4 +1,4 @@
-"""Реестр источников: более специфичные проверяются раньше."""
+"""Source registry: more specific sources are checked first."""
 
 from __future__ import annotations
 

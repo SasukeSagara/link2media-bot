@@ -1,4 +1,4 @@
-"""Сервис merge глобальных и пользовательских настроек."""
+"""Service for merging global and per-user preferences."""
 
 from __future__ import annotations
 

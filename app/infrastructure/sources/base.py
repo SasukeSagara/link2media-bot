@@ -1,4 +1,4 @@
-"""Абстракция источника медиа."""
+"""Media source abstraction."""
 
 from __future__ import annotations
 

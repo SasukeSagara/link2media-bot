@@ -1,4 +1,4 @@
-"""Сетевые smoke-тесты: pytest -m network."""
+"""Network smoke tests: pytest -m network."""
 
 from __future__ import annotations
 

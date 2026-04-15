@@ -1,4 +1,4 @@
-"""Пользовательские настройки и effective-представление."""
+"""User preferences and effective representation."""
 
 from __future__ import annotations
 

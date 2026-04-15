@@ -1,4 +1,4 @@
-"""Наблюдаемость: метрики Prometheus, HTTP health/metrics."""
+"""Observability: Prometheus metrics and HTTP health/metrics."""
 
 from __future__ import annotations
 

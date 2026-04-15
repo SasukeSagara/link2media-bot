@@ -1,4 +1,4 @@
-"""Источник: ссылки TikTok."""
+"""Source: TikTok URLs."""
 
 from __future__ import annotations
 
@@ -34,12 +34,12 @@ def _merge_parallel_carousel_branches(
     ytdlp_paths: list[Path],
     ytdlp_info: dict[str, Any] | None,
 ) -> tuple[list[Path], VideoMeta]:
-    """Две ветки уже отработали параллельно; выбираем набор с большим числом файлов (как _prefer_*)."""
+    """Both branches already ran in parallel; choose set with more files (like _prefer_*)."""
     h_ok = [p for p in html_paths if p.exists()]
     y_ok = list(ytdlp_paths)
     if len(y_ok) > len(h_ok):
         logger.info(
-            "TikTok carousel: параллель — выбран yt-dlp (%s > %s кадров)",
+            "TikTok carousel: parallel - selected yt-dlp (%s > %s frames)",
             len(y_ok),
             len(h_ok),
         )
@@ -48,7 +48,7 @@ def _merge_parallel_carousel_branches(
         return y_ok, html_meta if h_ok else VideoMeta.fallback()
     if h_ok:
         logger.info(
-            "TikTok carousel: параллель — выбран HTML (%s кадров)",
+            "TikTok carousel: parallel - selected HTML (%s frames)",
             len(h_ok),
         )
         return h_ok, html_meta
@@ -64,7 +64,7 @@ def _parallel_html_photo_page(url: str, subdir: Path) -> tuple[list[Path], Video
     try:
         return download_tiktok_photo_page(url, subdir)
     except Exception:
-        logger.exception("TikTok: параллельная ветка HTML photo-page")
+        logger.exception("TikTok: parallel HTML photo-page branch failed")
         return [], VideoMeta.fallback()
 
 
@@ -81,7 +81,7 @@ def _parallel_ytdlp_carousel_images(
         paths = download_image_formats(info, subdir)
         return [p for p in paths if p.exists()], info
     except Exception:
-        logger.debug("TikTok: параллельная ветка yt-dlp images", exc_info=True)
+        logger.debug("TikTok: parallel yt-dlp images branch", exc_info=True)
         return [], None
 
 
@@ -91,13 +91,13 @@ def _prefer_tiktok_carousel_downloads(
     ytdlp_item_url: str,
     out_dir: Path,
 ) -> list[Path]:
-    """HTML часто даёт неполный SSR; yt-dlp — отдельные image formats. Берём набор с большим числом файлов."""
+    """HTML often returns partial SSR; yt-dlp returns image formats. Pick set with more files."""
     paths = [p for p in html_paths if p.exists()]
     try:
         info_slides = extract_info(ytdlp_item_url)
     except Exception:
         logger.debug(
-            "TikTok carousel: extract_info для добора кадров не удался",
+            "TikTok carousel: extract_info for frame enrichment failed",
             exc_info=True,
         )
         return paths
@@ -110,7 +110,7 @@ def _prefer_tiktok_carousel_downloads(
     y_paths = [p for p in y_paths if p.exists()]
     if len(y_paths) > len(paths):
         logger.info(
-            "TikTok carousel: HTML=%s кадр(ов), yt-dlp images=%s",
+            "TikTok carousel: HTML=%s frame(s), yt-dlp images=%s",
             len(paths),
             len(y_paths),
         )
@@ -156,7 +156,7 @@ class TikTokSource:
             if paths:
                 return DownloadResult.gallery(paths, meta)
             logger.warning(
-                "TikTok photo HTML-fallback не дал файлов, пробуем yt-dlp и остальную логику"
+                "TikTok photo HTML fallback returned no files, trying yt-dlp and remaining logic"
             )
 
         ytdlp_url = (
@@ -165,13 +165,13 @@ class TikTokSource:
             else normalized_url
         )
 
-        # Карусель часто шарится как /video/<id> — yt-dlp даёт один image format; HTML даёт все слайды.
+        # Carousel is often shared as /video/<id>: yt-dlp yields one image format, HTML yields all slides.
         if is_tiktok_page_url(ytdlp_url) and not is_tt_photo:
             try:
                 preview = extract_info(ytdlp_url)
             except Exception:
                 preview = None
-                logger.debug("TikTok: extract_info для photo-mode не удался", exc_info=True)
+                logger.debug("TikTok: extract_info for photo mode failed", exc_info=True)
             if preview:
                 fmts = preview.get("formats") or []
                 img_pv = collect_image_only_formats(preview)
@@ -183,13 +183,13 @@ class TikTokSource:
                     )
                     if paths:
                         logger.info(
-                            "TikTok photo-mode (/video/): итого слайдов после добора=%s",
+                            "TikTok photo-mode (/video/): total slides after enrichment=%s",
                             len(paths),
                         )
                         return DownloadResult.gallery(paths, meta)
 
-        # HTML (и WAF в tiktok_http) только в download_tiktok_photo_page для карусели;
-        # обычное видео — yt-dlp + при необходимости oEmbed, без лишнего GET страницы.
+        # HTML (and WAF in tiktok_http) only in download_tiktok_photo_page for carousel;
+        # regular video uses yt-dlp + optional oEmbed without extra page GET.
         def build_meta(info: dict, page_html_arg: str | None):
             meta = build_video_meta_with_tiktok_page_html(info, page_html_arg)
             if (meta.caption or "").strip():

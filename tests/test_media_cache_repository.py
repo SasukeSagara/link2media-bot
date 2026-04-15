@@ -32,16 +32,16 @@ def test_media_cache_caption_roundtrip() -> None:
         "video",
         "1",
         ("fid",),
-        caption="Полный текст\nподписи из TikTok",
+        caption="Full TikTok\ncaption text",
     )
     e = r.get("h3", "video", "1")
     assert e is not None
     assert e.file_ids == ["fid"]
-    assert e.caption == "Полный текст\nподписи из TikTok"
+    assert e.caption == "Full TikTok\ncaption text"
 
 
 def test_media_cache_legacy_description_falls_back_to_caption() -> None:
-    """Старые строки с заполненным только description (VideoMeta) читаются как caption."""
+    """Legacy rows with only description (VideoMeta) are read as caption."""
     r = SqliteMediaFileCacheRepository(":memory:")
     assert r._hold is not None
     payload = json.dumps(["fid_legacy"])
@@ -51,11 +51,11 @@ def test_media_cache_legacy_description_falls_back_to_caption() -> None:
             url_hash, delivery_profile, pipeline_version,
             file_ids_json, description, caption_text
         )
-        VALUES ('hlegacy', 'video', '1', ?, 'только старый description', NULL)
+        VALUES ('hlegacy', 'video', '1', ?, 'legacy description only', NULL)
         """,
         (payload,),
     )
     r._hold.commit()
     e = r.get("hlegacy", "video", "1")
     assert e is not None
-    assert e.caption == "только старый description"
+    assert e.caption == "legacy description only"

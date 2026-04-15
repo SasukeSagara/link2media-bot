@@ -1,4 +1,4 @@
-"""Метаданные видео из ответа yt-dlp (универсально для разных сайтов)."""
+"""Video metadata from yt-dlp response (generic for different sites)."""
 
 from __future__ import annotations
 
@@ -67,10 +67,10 @@ def _normalize_caption_text(raw: Any) -> str:
 
 _CAPTION_MAX_RAW = 16000
 
-# TikTok (и др.) часто отдают длинное описание одной строкой; в клиенте пункты визуально с новой строки.
+# TikTok (and others) often return long one-line description; in clients items appear as separate lines.
 _NUMERIC_LIST_AFTER_PUNCT = re.compile(
     r"(\.\.\.|[\.\!\?\u2026\u2024])\s+"
-    r"((?:[1-9]|1[0-9])\s+[А-ЯЁA-Z\u0410-\u042fA-Z])"
+    r"((?:[1-9]|1[0-9])\s+[A-Z\u0410-\u042f])"
 )
 _NUMERIC_LIST_AFTER_PUNCT_EMOJI = re.compile(
     r"(\.\.\.|[\.\!\?\u2026\u2024])\s+"
@@ -79,7 +79,7 @@ _NUMERIC_LIST_AFTER_PUNCT_EMOJI = re.compile(
 
 
 def _restore_newlines_for_numbered_lists(t: str) -> str:
-    """Вставляет \\n перед следующим пунктом списка «… . ! ? …» + пробел + «N заглавная…» или emoji-номер."""
+    """Insert \\n before next list item after sentence ending + "N Uppercase..." or emoji number."""
     if len(t) < 80:
         return t
     t = _NUMERIC_LIST_AFTER_PUNCT.sub(r"\1\n\2", t)
@@ -87,7 +87,7 @@ def _restore_newlines_for_numbered_lists(t: str) -> str:
     return t
 
 
-# Чеклисты и CTA в TikTok часто приходят одной строкой из JSON (без \\n).
+# Checklists and CTA blocks in TikTok often come as one JSON line (without \\n).
 _TIKTOK_CHECK_BULLET_RE = re.compile(r"(?<!\n)\s+(?=[✔✅]\ufe0f?(?:\s|$))")
 _TIKTOK_Q_FINGER_RE = re.compile(r"\?\s*([👇⬇️🔽🔻])\s+", re.UNICODE)
 _TIKTOK_FINGER_COMMENT_RE = re.compile(r"([👇⬇️🔽🔻])\s+(Comment\b)", re.IGNORECASE | re.UNICODE)
@@ -95,7 +95,7 @@ _TIKTOK_ENVELOPE_CTA_RE = re.compile(r"([!?.])\s+(📩|[\U0001f4e8-\U0001f4ef])"
 
 
 def _restore_tiktok_flat_caption(t: str) -> str:
-    """Восстанавливает типичные абзацы, если API отдал описание без переносов."""
+    """Restore typical paragraph breaks when API returns description without newlines."""
     if len(t) < 50:
         return t
     if t.count("\n") >= 2:
@@ -110,7 +110,7 @@ def _restore_tiktok_flat_caption(t: str) -> str:
 
 
 def _finalize_caption_text(text: str, *, max_len: int = _CAPTION_MAX_RAW) -> str:
-    """Нормализует текст подписи; лимит — защита от аномально длинных ответов API (не лимит Telegram)."""
+    """Normalize caption text; limit protects from abnormally long API responses (not Telegram limit)."""
     t = text.strip()
     if not t:
         return ""

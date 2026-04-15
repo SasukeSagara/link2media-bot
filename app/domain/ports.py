@@ -1,4 +1,4 @@
-"""Порты домена (hexagonal-lite)."""
+"""Domain ports (hexagonal-lite)."""
 
 from __future__ import annotations
 

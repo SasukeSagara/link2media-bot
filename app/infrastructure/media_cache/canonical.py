@@ -1,4 +1,4 @@
-"""Нормализация URL для ключа кэша."""
+"""URL normalization for cache key."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import hashlib
 import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-# Один и тот же aweme: в кеше не разводим /@u/photo/<id> и /@u/video/<id>.
+# Same aweme: keep /@u/photo/<id> and /@u/video/<id> as one cache key.
 _TIKTOK_PHOTO_ID_IN_PATH = re.compile(r"/photo/(\d+)(?=/|$|\?|#)", re.IGNORECASE)
 
-# Частые трекинг-параметры (не влияют на ресурс).
+# Common tracking params (do not affect actual resource).
 _STRIP_QUERY_KEYS = frozenset(
     k.lower()
     for k in (
@@ -43,7 +43,7 @@ def canonical_media_url(url: str) -> str:
     path = p.path or ""
     if path != "/" and path.endswith("/"):
         path = path.rstrip("/")
-    # Короткие домены не трогаем: иной путь до разворота редиректа.
+    # Do not modify short domains: redirect expansion path is different.
     host = netloc.split(":")[0]
     if (host == "tiktok.com" or host.endswith(".tiktok.com")) and not host.startswith(
         ("vm.", "vt.")
@@ -56,13 +56,13 @@ def canonical_media_url(url: str) -> str:
 
 
 def media_url_fingerprint(url: str) -> str:
-    """SHA-256 hex канонического URL."""
+    """SHA-256 hex of canonical URL."""
     c = canonical_media_url(url)
     return hashlib.sha256(c.encode("utf-8")).hexdigest()
 
 
 def text_may_contain_incomplete_link(text: str) -> bool:
-    """Эвристика «похоже на обрывок ссылки» для подсказки пользователю."""
+    """Heuristic for "looks like broken URL fragment" user hint."""
     s = text.strip().lower()
     if not s:
         return False

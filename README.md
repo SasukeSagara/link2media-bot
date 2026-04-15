@@ -1,27 +1,27 @@
-# tg-tiktok-downloader
+# link2media-bot (l2m)
 
-[![GitHub stars](https://img.shields.io/github/stars/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/network/members)
-[![GitHub issues](https://img.shields.io/github/issues/SasukeSagara/TG-TikTok-downloader?style=flat-square)](https://github.com/SasukeSagara/TG-TikTok-downloader/issues)
+[![GitHub stars](https://img.shields.io/github/stars/SasukeSagara/link2media-bot?style=flat-square)](https://github.com/SasukeSagara/link2media-bot/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/SasukeSagara/link2media-bot?style=flat-square)](https://github.com/SasukeSagara/link2media-bot/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/SasukeSagara/link2media-bot?style=flat-square)](https://github.com/SasukeSagara/link2media-bot/issues)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/package%20manager-uv-6e56cf?style=flat-square)](https://docs.astral.sh/uv/)
 
-Telegram-бот для скачивания медиа по ссылкам (видео и галереи) с поддержкой inline-режима, персональных настроек и i18n.
+A Telegram bot for downloading media from URLs (videos and galleries) with inline mode, per-user preferences, and i18n support.
 
-## Что умеет бот
+## Features
 
-- Принимает URL, выбирает источник и скачивает медиа через `yt-dlp`.
-- Отправляет результат как видео или медиагалерею в зависимости от контента.
-- Поддерживает inline-режим с кэшированием `file_id` через `TELEGRAM_CACHE_CHAT_ID`.
-- Даёт пользователю персональные настройки через `/settings`:
+- Accepts URLs, resolves a source, and downloads media via `yt-dlp`.
+- Sends results as video or media gallery depending on content.
+- Supports inline mode with `file_id` caching via `TELEGRAM_CACHE_CHAT_ID`.
+- Provides per-user settings via `/settings`:
   - `SEND_ORIGINAL_CAPTION`;
   - `PREFER_VIDEO_NOTE`;
   - `INTERFACE_LANGUAGE` (`en`/`ru`).
-- Поддерживает ограничение доступа (`ALLOWED_USER_IDS`), retry-политику и лимиты размера медиа.
+- Supports access control (`ALLOWED_USER_IDS`), retry policy, and media size limits.
 
-## Быстрый старт
+## Quick start
 
-### 1) Локальный запуск (uv)
+### 1) Local run (uv)
 
 ```bash
 uv sync
@@ -41,19 +41,19 @@ $env:BOT_TOKEN="your_token"
 uv run python main.py
 ```
 
-### 2) Запуск через Docker
+### 2) Run with Docker
 
 ```bash
 docker compose up -d --build
 ```
 
-Перед запуском создайте `.env` рядом с `docker-compose.yml` (можно взять `env.example`).
-Для данных пользовательских настроек:
+Before starting, create `.env` near `docker-compose.yml` (you can use `env.example`).
+For per-user settings data:
 
-- `USER_PREFS_VOLUME=user_prefs_data` (по умолчанию, named volume);
-- `USER_PREFS_VOLUME=./data` (bind mount на локальную директорию, удобно для dev).
+- `USER_PREFS_VOLUME=user_prefs_data` (default, named volume);
+- `USER_PREFS_VOLUME=./data` (bind mount to local directory, convenient for dev).
 
-## Основные команды
+## Main commands
 
 ```bash
 uv sync
@@ -62,32 +62,32 @@ uv run pytest
 docker compose up -d --build
 ```
 
-## Конфигурация
+## Configuration
 
-Полный список: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).  
-Шаблон переменных: [`env.example`](env.example).
+Full list: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).  
+Variables template: [`env.example`](env.example).
 
-Ключевые параметры:
+Key parameters:
 
-| Переменная | Обязательная | Default | Назначение |
-|---|---|---|---|
-| `BOT_TOKEN` | Да | — | Токен Telegram-бота |
-| `TELEGRAM_CACHE_CHAT_ID` | Нет | `None` | Чат для кэша inline `file_id` |
-| `DOWNLOAD_WORKERS` | Нет | `2` | Кол-во воркеров очереди |
-| `MAX_QUEUE_SIZE` | Нет | `100` | Максимальный размер очереди |
-| `INLINE_TIMEOUT_SEC` | Нет | `9.0` | Таймаут inline-скачивания |
-| `MAX_VIDEO_BYTES` | Нет | `52428800` | Лимит видео для отправки |
-| `MAX_PHOTO_BYTES` | Нет | `10485760` | Лимит фото для галереи |
-| `SEND_ORIGINAL_CAPTION` | Нет | `false` | Дефолт отправки оригинального caption |
-| `SEND_ORIGINAL_LINK` | Нет | `false` | Добавлять текст-ссылку на оригинал в caption (при включенном `SEND_ORIGINAL_CAPTION`) |
-| `PREFER_VIDEO_NOTE` | Нет | `false` | Дефолт предпочтения video note |
-| `DEFAULT_LOCALE` | Нет | `en` | Дефолтная локаль интерфейса |
-| `SUPPORTED_LOCALES` | Нет | `en,ru` | Поддерживаемые локали |
-| `USER_PREFS_DB_PATH` | Нет | `data/user_prefs.sqlite3` | SQLite БД персональных оверрайдов |
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `BOT_TOKEN` | Yes | — | Telegram bot token |
+| `TELEGRAM_CACHE_CHAT_ID` | No | `None` | Chat for inline `file_id` cache |
+| `DOWNLOAD_WORKERS` | No | `2` | Queue workers count |
+| `MAX_QUEUE_SIZE` | No | `100` | Maximum queue size |
+| `INLINE_TIMEOUT_SEC` | No | `9.0` | Inline download timeout |
+| `MAX_VIDEO_BYTES` | No | `52428800` | Video size limit for sending |
+| `MAX_PHOTO_BYTES` | No | `10485760` | Photo size limit for gallery |
+| `SEND_ORIGINAL_CAPTION` | No | `false` | Default original caption behavior |
+| `SEND_ORIGINAL_LINK` | No | `false` | Add source URL in caption (with `SEND_ORIGINAL_CAPTION`) |
+| `PREFER_VIDEO_NOTE` | No | `false` | Default preference for video note |
+| `DEFAULT_LOCALE` | No | `en` | Default interface locale |
+| `SUPPORTED_LOCALES` | No | `en,ru` | Supported locales |
+| `USER_PREFS_DB_PATH` | No | `data/user_prefs.sqlite3` | SQLite DB for user overrides |
 
-Примечание для Docker: если нужен кастомный язык интерфейса, явно передайте `DEFAULT_LOCALE` и `SUPPORTED_LOCALES` через `.env` для `docker compose`.
+Docker note: if you need a custom interface language, pass `DEFAULT_LOCALE` and `SUPPORTED_LOCALES` explicitly via `.env` for `docker compose`.
 
-## Архитектура
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -100,14 +100,14 @@ flowchart LR
     I --> Y[yt-dlp adapters]
 ```
 
-Слои:
+Layers:
 
-- `app/presentation/telegram` - пакет `handlers/`, `download_flow`, `delivery`; `app/presentation/i18n` - строки интерфейса и локали.
-- `app/application` - use-cases, orchestration и сервис пользовательских настроек.
-- `app/domain` - сущности, политики и порты.
-- `app/infrastructure` - очередь, адаптеры источников/скачивания, SQLite репозиторий.
+- `app/presentation/telegram` - `handlers/` package, `download_flow`, `delivery`; `app/presentation/i18n` - UI strings and locales.
+- `app/application` - use-cases, orchestration, and user preferences service.
+- `app/domain` - entities, policies, and ports.
+- `app/infrastructure` - queue, source/download adapters, SQLite repository.
 
-## Поток обработки (чат и inline)
+## Processing flow (chat and inline)
 
 ```mermaid
 flowchart TD
@@ -124,7 +124,7 @@ flowchart TD
     I --> J
 ```
 
-## Приоритет пользовательских настроек
+## User preference priority
 
 ```mermaid
 flowchart TD
@@ -136,37 +136,39 @@ flowchart TD
     E --> D
 ```
 
-Правило локали: `user override > telegram language_code > DEFAULT_LOCALE`.
+Locale rule: `user override > telegram language_code > DEFAULT_LOCALE`.
 
-## Документация
+## Documentation
 
-- Архитектура: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Конфигурация: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)
-- Разработка: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
-- История изменений: [`CHANGELOG.md`](CHANGELOG.md)
+- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Configuration: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)
+- Development: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
+- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Security policy: [`SECURITY.md`](SECURITY.md)
-- Как контрибьютить: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Code of Conduct: [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- License: [`LICENSE`](LICENSE)
 
-## Структура проекта
+## Project structure
 
 ```text
 app/
-  presentation/telegram/handlers/  # хендлеры бота (подпакет)
+  presentation/telegram/handlers/  # bot handlers (subpackage)
   presentation/telegram/   # download_flow, delivery, …
-  presentation/i18n/       # локали JSON, t(), ошибки для пользователя
-  application/             # use-cases и orchestration
+  presentation/i18n/       # locale JSON files, t(), user-facing errors
+  application/             # use-cases and orchestration
   domain/                  # entities, policies, ports
   infrastructure/          # queue, sources, downloader adapters, sqlite
 tests/
 docs/
 ```
 
-## Ограничения
+## Limitations
 
-- Telegram Bot API ограничивает размеры загружаемых файлов.
-- Некоторые источники могут требовать cookies/авторизацию.
-- Для стабильного inline в группах лучше использовать отдельный cache chat.
+- Telegram Bot API limits upload file sizes.
+- Some sources may require cookies/authentication.
+- For stable inline in groups, it is recommended to use a dedicated cache chat.
 
-## Дисклеймер
+## Disclaimer
 
-Соблюдайте авторские права и правила платформ при использовании проекта.
+Please comply with copyright laws and platform rules when using this project.

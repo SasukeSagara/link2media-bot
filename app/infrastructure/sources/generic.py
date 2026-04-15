@@ -1,4 +1,4 @@
-"""Источник: произвольный HTTP(S) URL для yt-dlp."""
+"""Source: generic HTTP(S) URL for yt-dlp."""
 
 from __future__ import annotations
 

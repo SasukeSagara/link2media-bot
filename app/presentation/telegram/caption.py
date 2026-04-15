@@ -1,4 +1,4 @@
-"""Утилиты сборки caption для Telegram и доставка overflow / UX вокруг подписи."""
+"""Telegram caption composition utilities and overflow delivery UX."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from app.presentation.i18n import t
 
 logger = logging.getLogger(__name__)
 
-# Лимиты Bot API: подпись к медиа — 1024 UTF-16 code units; обычное сообщение — 4096.
+# Bot API limits: media caption is 1024 UTF-16 code units; regular message is 4096.
 _TELEGRAM_MEDIA_CAPTION_UTF16 = 1024
 _TELEGRAM_MESSAGE_UTF16 = 4096
 
@@ -23,7 +23,7 @@ _URL_RE = re.compile(r"https?://[^\s<>\[\](){}\"']+")
 _HASHTAG_RE = re.compile(r"(?<![\w#])#([^\s#]+)")
 _MENTION_RE = re.compile(r"(?<![\w@])@([a-zA-Z0-9_]{1,32})\b")
 
-# После закрытия блочного тега — перевод строки (как между абзацами в веб-разметке).
+# After closing a block tag, insert newline (like paragraph separation in web markup).
 _HTML_BLOCK_CLOSE_NEWLINE = frozenset({
     "div",
     "section",
@@ -69,7 +69,7 @@ def _utf16_offset(text: str, char_index: int) -> int:
 
 
 def _utf16_cumulative(text: str) -> list[int]:
-    """cum[i] = UTF-16 длина префикса text[:i]."""
+    """cum[i] = UTF-16 length of text[:i] prefix."""
     cum = [0]
     for ch in text:
         cum.append(cum[-1] + (2 if ord(ch) > 0xFFFF else 1))
@@ -99,7 +99,7 @@ def _entity_slice_for_chunk(
 
 
 def _utf16_truncate(s: str, max_utf16: int) -> tuple[str, str]:
-    """Обрезка по границе кодовых единиц UTF-16 (не разрывает суррогатные пары)."""
+    """Trim by UTF-16 code unit boundary (does not split surrogate pairs)."""
     if _utf16_len(s) <= max_utf16:
         return s, ""
     out: list[str] = []
@@ -136,7 +136,7 @@ def _in_any_interval(pos: int, intervals: list[tuple[int, int]]) -> bool:
 
 
 def plain_text_entities(text: str) -> tuple[MessageEntity, ...]:
-    """Хэштеги, @упоминания и URL — как в plain text (Bot API: offset/length в UTF-16)."""
+    """Hashtags, @mentions and URLs as in plain text (Bot API offsets are UTF-16)."""
     if not text:
         return ()
 
@@ -199,7 +199,7 @@ def _looks_like_html(s: str) -> bool:
 
 
 def _entity_utf16_range(e: MessageEntity) -> tuple[int, int]:
-    """Интервал [u0, u1) в UTF-16 code units."""
+    """Interval [u0, u1) in UTF-16 code units."""
     return (e.offset, e.offset + e.length)
 
 
@@ -212,7 +212,7 @@ def _merge_entities_no_utf16_overlap(
     secondary: tuple[MessageEntity, ...],
     text: str,
 ) -> tuple[MessageEntity, ...]:
-    """Добавляет secondary, если диапазон UTF-16 не пересекается с primary."""
+    """Adds secondary if UTF-16 range does not intersect primary."""
     if not secondary:
         return primary
     prim_ranges = [_entity_utf16_range(e) for e in primary]
@@ -228,7 +228,7 @@ def _merge_entities_no_utf16_overlap(
 
 
 class _CaptionHTMLEntityParser(HTMLParser):
-    """Один проход: plain + MessageEntity (b/i/u/s/code/pre/a/br/p)."""
+    """Single pass: plain text + MessageEntity (b/i/u/s/code/pre/a/br/p)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -312,8 +312,8 @@ def _html_to_plain_and_entities(html: str) -> tuple[str, tuple[MessageEntity, ..
 
 def caption_plain_and_entities(raw: str) -> tuple[str, tuple[MessageEntity, ...]]:
     """
-    Plain-текст без HTML-тегов + сущности (жирный/курсив/ссылки из HTML, если были теги).
-    Иначе — тот же текст и plain_text_entities (URL, #, @).
+    Plain text without HTML tags + entities (bold/italic/links from HTML tags, if present).
+    Otherwise returns same text and plain_text_entities (URL, #, @).
     """
     s = (raw or "").strip()
     if not s:
@@ -378,7 +378,7 @@ class CaptionPayload:
 def _caption_payload_truncated_for_inline(
     full_plain: str, *, media_max_utf16: int
 ) -> CaptionPayload:
-    """Inline-результат: одна подпись к медиа, без отдельных reply — усечение с «…», без entities."""
+    """Inline result: single media caption, no extra replies, trim with "...", without entities."""
     s = full_plain.strip()
     if not s:
         return CaptionPayload(text=None, entities=(), continuation=())
@@ -403,15 +403,15 @@ def build_caption_payload(
     for_inline: bool = False,
 ) -> CaptionPayload:
     """
-    Собирает подпись: форматирование plain text + опциональная ссылка на оригинал.
+    Builds caption: plain text formatting + optional source link.
 
-    Если текст целиком помещается в media_max_utf16 — кладём его в поле text (подпись к медиа).
-    Если нет — подпись к медиа пустая (text=None), весь текст в continuation
-    (отправлять отдельными сообщениями, reply на сообщение с контентом).
-    Для длинного текста со ссылкой в continuation подставляем сам URL — его подхватит entity url.
+    If full text fits media_max_utf16, put it into text field (media caption).
+    Otherwise media caption is empty (text=None), and full text goes to continuation
+    (to be sent as separate messages, replying to content message).
+    For long text with source link in continuation, insert raw URL so url entity can detect it.
 
-    for_inline: для InlineQuery нельзя отправить continuation отдельными сообщениями — при переполнении
-    подпись усечь до лимита медиа (форматирование и TEXT_LINK снимаются, чтобы не ломать смещения).
+    for_inline: InlineQuery cannot send continuation as separate messages; on overflow
+    trim caption to media limit (drop formatting and TEXT_LINK to avoid offset issues).
     """
     base = (base_caption or "").strip()
     url = (original_url or "").strip()
@@ -469,12 +469,12 @@ def build_caption_payload(
 
 
 def overflow_caption_separate_from_user_message(payload: CaptionPayload) -> bool:
-    """Длинный текст уходит отдельными сообщениями — медиа без reply на сообщение со ссылкой."""
+    """Long text goes to separate messages; media has no reply to user URL message."""
     return payload.text is None and bool(payload.continuation)
 
 
 async def send_caption_reply_to(sent: Message, payload: CaptionPayload) -> None:
-    """Продолжение подписи — ответом на сообщение с медиа (не на сообщение пользователя)."""
+    """Caption continuation replies to media message (not user message)."""
     if not payload.continuation:
         return
     logger.info(
@@ -493,14 +493,14 @@ async def send_caption_reply_to(sent: Message, payload: CaptionPayload) -> None:
             )
         except TelegramError:
             logger.exception(
-                "не удалось отправить chunk подписи (reply к message_id=%s)",
+                "failed to send caption chunk (reply to message_id=%s)",
                 sent.message_id,
             )
 
 
 async def delete_user_link_message(msg: Message) -> None:
-    """Убирает сообщение со ссылкой — в чате остаются только контент и подпись от бота."""
+    """Removes URL message so chat keeps only bot content and caption."""
     try:
         await msg.delete()
     except TelegramError:
-        logger.debug("не удалось удалить сообщение пользователя со ссылкой")
+        logger.debug("failed to delete user URL message")

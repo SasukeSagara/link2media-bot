@@ -1,34 +1,34 @@
-# Разработка
+# Development
 
-## Локальный запуск
+## Local run
 
 ```bash
 uv sync
 uv run python main.py
 ```
 
-Для Windows PowerShell:
+For Windows PowerShell:
 
 ```powershell
 $env:BOT_TOKEN="..."
 uv run python main.py
 ```
 
-## Тесты
+## Tests
 
 ```bash
 uv run pytest
 ```
 
-## Стиль изменений
+## Change style
 
-- Держите слой `presentation` тонким.
-- Новую бизнес-логику добавляйте в `application`.
-- Доменные модели и политики не должны зависеть от Telegram/yt-dlp.
-- Интеграции и I/O — только в `infrastructure`.
+- Keep the `presentation` layer thin.
+- Add new business logic in `application`.
+- Domain models and policies should not depend on Telegram/yt-dlp.
+- Integrations and I/O belong only in `infrastructure`.
 
-## Рекомендации по PR
+## PR recommendations
 
-- Небольшие PR (до ~300 строк) проще ревьюить.
-- Добавляйте тесты на новые ветки логики.
-- Обновляйте `README`/`docs`, если меняется поведение или конфиг.
+- Small PRs (up to ~300 lines) are easier to review.
+- Add tests for new logic branches.
+- Update `README`/`docs` when behavior or config changes.

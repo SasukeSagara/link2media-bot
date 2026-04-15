@@ -1,4 +1,4 @@
-"""Кэш Telegram file_id по каноническому URL и профилю доставки."""
+"""Telegram file_id cache by canonical URL and delivery profile."""
 
 from __future__ import annotations
 

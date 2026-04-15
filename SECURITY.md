@@ -1,18 +1,29 @@
 # Security Policy
 
-Если вы нашли уязвимость, пожалуйста, не публикуйте её публично до исправления.
+If you find a vulnerability, please do not disclose it publicly until it is fixed.
 
-## Как сообщить
+## How to report
 
-- Откройте приватный канал связи с мейнтейнером проекта.
-- Приложите:
-  - описание проблемы;
-  - шаги воспроизведения;
-  - оценку влияния;
-  - возможный workaround.
+Preferred channel: **GitHub Security Advisory (private report)**.
 
-## Рекомендации по эксплуатации
+1. Open the form:  
+   `https://github.com/SasukeSagara/link2media-bot/security/advisories/new`
+2. Fill in the issue details.
+3. Include reproduction steps and impact assessment.
 
-- Храните `BOT_TOKEN` только в секретах/переменных окружения.
-- Ограничивайте доступ через `ALLOWED_USER_IDS`, если бот не публичный.
-- Следите за версиями зависимостей (`yt-dlp`, `python-telegram-bot`).
+If private advisory is temporarily unavailable, open a regular GitHub issue
+without technical vulnerability details and ask to continue via
+private advisory.
+
+## What to include in a report
+
+- A short vulnerability description.
+- Reproduction steps (PoC, if possible).
+- Impact assessment and affected versions.
+- Possible workaround or proposed fix.
+
+## Operational recommendations
+
+- Store `BOT_TOKEN` only in secrets/environment variables.
+- Restrict access via `ALLOWED_USER_IDS` if the bot is not public.
+- Keep dependencies updated (`yt-dlp`, `python-telegram-bot`).

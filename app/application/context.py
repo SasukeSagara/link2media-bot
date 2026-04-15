@@ -1,4 +1,4 @@
-"""Контекст выполнения для корреляции логов по job."""
+"""Execution context for job-based log correlation."""
 
 from __future__ import annotations
 

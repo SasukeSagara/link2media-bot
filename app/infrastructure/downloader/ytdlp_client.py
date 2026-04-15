@@ -1,4 +1,4 @@
-"""Клиент-обёртка над yt-dlp: extract/download playlist/video/images."""
+"""Wrapper client over yt-dlp: extract/download playlist/video/images."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class YtDlpCircuitOpenError(Exception):
-    """Circuit breaker: слишком много неудачных extract подряд."""
+    """Circuit breaker: too many failed extracts in a row."""
 
 
 _CIRCUIT_LOCK = threading.Lock()
@@ -164,7 +164,7 @@ def download_playlist_files(url: str, out_dir: Path, *, inline: bool) -> list[Pa
         with yt_dlp.YoutubeDL(opts) as ydl:
             full = ydl.extract_info(url, download=True)
     except Exception:
-        logger.exception("скачивание плейлиста не удалось")
+        logger.exception("playlist download failed")
         return []
     paths = [Path(p) for p in finished if Path(p).exists()]
     if not paths and full:
@@ -212,7 +212,7 @@ def download_single_video_file(
                 if cand.exists():
                     return cand, meta
     except Exception:
-        logger.exception("yt-dlp: скачивание видео не удалось")
+        logger.exception("yt-dlp: video download failed")
         return None, VideoMeta.fallback()
     return None, meta
 
@@ -239,7 +239,7 @@ def download_image_formats(info: dict[str, Any], out_dir: Path) -> list[Path]:
             _http_download_file(url, dest, headers)
             paths.append(dest)
         except (urllib.error.URLError, OSError, TimeoutError):
-            logger.exception("скачивание кадра %s не удалось", i)
+            logger.exception("slide %s download failed", i)
     return paths
 
 

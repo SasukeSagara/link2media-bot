@@ -1,4 +1,4 @@
-"""Telegram delivery-слой: отправка медиа и inline-ответов."""
+"""Telegram delivery layer: sending media and inline responses."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from app.presentation.i18n import (
 
 logger = logging.getLogger(__name__)
 _VIDEO_SUFFIX = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
-# Bot API: InlineQueryResult*.description до 512 символов.
+# Bot API: InlineQueryResult*.description up to 512 characters.
 _INLINE_DESC_MAX_LEN = 512
 
 
@@ -43,7 +43,7 @@ def _inline_description_for_api(text: str | None) -> str | None:
 
 
 async def answer_inline_query_safe(query, results, **kwargs) -> bool:
-    """answerInlineQuery; при истёкшем query id не роняем обработчик update."""
+    """answerInlineQuery; do not crash update handler on expired query id."""
     try:
         await query.answer(results, **kwargs)
         return True
@@ -54,20 +54,20 @@ async def answer_inline_query_safe(query, results, **kwargs) -> bool:
             or "query_id_invalid" in low
             or "response timeout expired" in low
         ):
-            logger.warning("inline_query: ответ отклонён (истёк срок или неверный id): %s", e)
+            logger.warning("inline_query: response rejected (expired or invalid id): %s", e)
             return False
         raise
 
 
 class GallerySendResult(NamedTuple):
-    """Первая «якорная» доставка + все file_id в порядке слайдов (для кеша)."""
+    """First anchor message + all file_id values in slide order (for cache)."""
 
     first_message: Message | None
     file_ids: tuple[str, ...]
 
 
 def gallery_paths_cacheable_as_photos(paths: list[Path]) -> bool:
-    """Кеш альбома только из фото: у video file_id другой тип в InputMedia."""
+    """Album cache is photo-only: video file_id has different InputMedia type."""
     return bool(paths) and not any(_is_video_file(p) for p in paths)
 
 
@@ -92,9 +92,9 @@ async def send_gallery_to_message(
     locale: str,
     standalone: bool = False,
 ) -> GallerySendResult | None:
-    """Отправляет альбом/одно фото; возвращает первое сообщение и file_id слайдов (для кеша).
+    """Send album/single photo; return first message and slide file_id list (for cache).
 
-    Если standalone=True — без reply на сообщение пользователя (чтобы цепочка была «медиа → текст», а не «ссылка → медиа → текст»).
+    If standalone=True, do not reply to user message (keep chain "media -> text" instead of "link -> media -> text").
     """
     if not paths:
         await msg.reply_text(t(locale, "delivery_gallery_prepare_failed"))
@@ -305,7 +305,7 @@ async def answer_inline_user_error_message(
     error_message: str,
     locale: str,
 ) -> None:
-    """Сообщение об ошибке скачивания в inline (текст из map_download_error_to_message)."""
+    """Inline download error article (text from map_download_error_to_message)."""
     desc = error_message if len(error_message) <= 120 else f"{error_message[:117]}..."
     await answer_inline_query_safe(
         query,
@@ -378,10 +378,10 @@ async def answer_inline_cached_gallery(
     caption_entities: tuple[MessageEntity, ...] = (),
     locale: str,
 ) -> None:
-    """Карусель: статья «как получить весь альбом» + по CachedPhoto на слайд.
+    """Carousel: "how to get full album" article + one CachedPhoto per slide.
 
-    Bot API не даёт одному inline-результату отправить медиагруппу — только один файл
-    за выбор. Отдельные фото остаются, чтобы можно было вставить один кадр.
+    Bot API does not allow one inline result to send media group: only one file
+    per selection. Individual photos remain so one frame can still be inserted.
     """
     if not file_ids:
         await answer_inline_download_failed(query, url, locale=locale)
@@ -442,7 +442,7 @@ async def upload_video_to_cache_or_user(
                 msg_id = m.message_id
                 used_chat = cache_chat_id
         except TelegramError:
-            logger.exception("send_video в TELEGRAM_CACHE_CHAT_ID")
+            logger.exception("send_video to TELEGRAM_CACHE_CHAT_ID failed")
 
     if file_id is None:
         try:
@@ -457,7 +457,7 @@ async def upload_video_to_cache_or_user(
         except Forbidden:
             pass
         except TelegramError:
-            logger.exception("send_video в ЛС пользователю")
+            logger.exception("send_video to user DM failed")
 
     if msg_id is not None and used_chat is not None:
         try:
@@ -470,7 +470,7 @@ async def upload_video_to_cache_or_user(
 async def upload_photo_to_cache_or_user(
     bot, path: Path, *, cache_chat_id: int | None, user_id: int
 ) -> str | None:
-    """Один раз отправить фото в cache-chat или ЛС, удалить сообщение, вернуть file_id."""
+    """Send photo once to cache chat or DM, delete message, return file_id."""
     file_id: str | None = None
     msg_id: int | None = None
     used_chat: int | None = None
@@ -484,7 +484,7 @@ async def upload_photo_to_cache_or_user(
                 msg_id = m.message_id
                 used_chat = cache_chat_id
         except TelegramError:
-            logger.exception("send_photo в TELEGRAM_CACHE_CHAT_ID")
+            logger.exception("send_photo to TELEGRAM_CACHE_CHAT_ID failed")
 
     if file_id is None:
         try:
@@ -497,7 +497,7 @@ async def upload_photo_to_cache_or_user(
         except Forbidden:
             pass
         except TelegramError:
-            logger.exception("send_photo в ЛС пользователю")
+            logger.exception("send_photo to user DM failed")
 
     if msg_id is not None and used_chat is not None:
         try:
@@ -523,7 +523,7 @@ async def upload_video_note_to_cache_or_user(
                 msg_id = m.message_id
                 used_chat = cache_chat_id
         except TelegramError:
-            logger.exception("send_video_note в TELEGRAM_CACHE_CHAT_ID")
+            logger.exception("send_video_note to TELEGRAM_CACHE_CHAT_ID failed")
 
     if file_id is None:
         try:
@@ -536,7 +536,7 @@ async def upload_video_note_to_cache_or_user(
         except Forbidden:
             pass
         except TelegramError:
-            logger.exception("send_video_note в ЛС пользователю")
+            logger.exception("send_video_note to user DM failed")
 
     if msg_id is not None and used_chat is not None:
         try:
@@ -552,7 +552,7 @@ async def try_deliver_cached_video_note_chat(
     *,
     standalone: bool,
 ) -> Message | None:
-    """Кружок по file_id из кеша."""
+    """Video note by cached file_id."""
     try:
         bot = msg.get_bot()
         if standalone:
@@ -574,7 +574,7 @@ async def try_deliver_cached_gallery_chat(
     caption_entities: tuple[MessageEntity, ...],
     standalone: bool,
 ) -> Message | None:
-    """Медиагруппа по сохранённым file_id (фото); при ошибке Telegram — None."""
+    """Media group by stored photo file_id values; None on Telegram error."""
     if not file_ids:
         return None
     try:
@@ -658,7 +658,7 @@ async def try_deliver_cached_video_chat(
     caption_entities: tuple[MessageEntity, ...],
     standalone: bool,
 ) -> Message | None:
-    """Одно видео по file_id из кэша; при ошибке Telegram — None."""
+    """Single video by cached file_id; None on Telegram error."""
     try:
         bot = msg.get_bot()
         if standalone:

@@ -1,4 +1,4 @@
-"""Проверка доступа по списку user id."""
+"""Access check against allowlisted user IDs."""
 
 from __future__ import annotations
 

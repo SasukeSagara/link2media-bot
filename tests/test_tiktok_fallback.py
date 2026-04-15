@@ -1,4 +1,4 @@
-"""Тесты хелперов TikTok fallback (без сети)."""
+"""Tests for TikTok fallback helpers (no network)."""
 
 import base64
 import hashlib
@@ -20,7 +20,7 @@ from app.infrastructure.downloader.tiktok_http import solve_tiktok_waf_challenge
 
 
 def test_solve_tiktok_waf_challenge_cookies_finds_counter() -> None:
-    """Синтетический challenge: SHA256(a || str(i)) == digest в v.c."""
+    """Synthetic challenge: SHA256(a || str(i)) == digest in v.c."""
     a = b"probe-waf"
     want_i = 707
     base = hashlib.sha256(a)
@@ -108,68 +108,68 @@ def test_pick_richest_html_for_meta_prefers_marker_and_length() -> None:
 def test_build_video_meta_with_tiktok_page_html_prefers_dom() -> None:
     html = (
         '<div data-e2e="video-desc">'
-        "<span>Строка A</span><br><span>Строка B</span>"
+        "<span>Line A</span><br><span>Line B</span>"
         "</div>"
     )
     meta = build_video_meta_with_tiktok_page_html(
-        {"title": "t", "description": "одна строка без переносов", "uploader": "u"},
+        {"title": "t", "description": "one line without breaks", "uploader": "u"},
         html,
     )
     assert meta.caption is not None
     assert "\n" in meta.caption
-    assert "Строка A" in meta.caption
+    assert "Line A" in meta.caption
 
 
 def test_build_video_meta_video_desc_beats_longer_desc_spans_elsewhere() -> None:
-    """Не подменять подпись видео чужими desc-span из рекомендаций (раньше брался max по длине)."""
-    noise = "другой пост " * 80
+    """Do not replace video caption with unrelated recommendation desc-span text."""
+    noise = "another post " * 80
     html = (
-        '<div data-e2e="video-desc"><span>Описание ролика</span></div>'
+        '<div data-e2e="video-desc"><span>Video caption</span></div>'
         f'<div class="recommend"><span data-e2e="desc-span-0">{noise}</span><br/>'
-        '<span data-e2e="desc-span-1">ещё строка</span></div>'
+        '<span data-e2e="desc-span-1">another line</span></div>'
     )
     meta = build_video_meta_with_tiktok_page_html(
-        {"title": "t", "description": "из yt-dlp", "uploader": "u"},
+        {"title": "t", "description": "from yt-dlp", "uploader": "u"},
         html,
     )
     assert meta.caption is not None
-    assert "Описание ролика" in meta.caption
-    assert "другой пост" not in meta.caption
+    assert "Video caption" in meta.caption
+    assert "another post" not in meta.caption
 
 
 def test_build_video_meta_with_tiktok_desc_spans_without_desc_div() -> None:
-    """SSR без контейнера video-desc — только desc-span-* и <br> (типично для photo)."""
+    """SSR without video-desc container: desc-span-* and <br> only (typical for photo)."""
     html = (
         "<html><body>"
-        '<span data-e2e="desc-span-0">Первая строка</span><br/>'
+        '<span data-e2e="desc-span-0">First line</span><br/>'
         '<span data-e2e="desc-span-1"></span><br/>'
-        '<span data-e2e="desc-span-2">Третья строка</span>'
+        '<span data-e2e="desc-span-2">Third line</span>'
         "</body></html>"
     )
     meta = build_video_meta_with_tiktok_page_html(
-        {"title": "t", "description": "всё в одну строку из JSON", "uploader": "u"},
+        {"title": "t", "description": "everything in one JSON line", "uploader": "u"},
         html,
     )
     assert meta.caption is not None
     assert "\n" in meta.caption
-    assert "Первая строка" in meta.caption
-    assert "Третья строка" in meta.caption
+    assert "First line" in meta.caption
+    assert "Third line" in meta.caption
 
 
 def test_extract_tiktok_video_desc_from_html_br_to_newlines() -> None:
-    """В DOM TikTok переносы задаёт <br>, не \\n в JSON."""
+    """In TikTok DOM line breaks are defined by <br>, not \\n from JSON."""
     sample = (
         '<div data-e2e="video-desc" class="DivDescriptionContentContainer">'
-        '<span data-e2e="desc-span-0">Строка один</span><br>'
+        '<span data-e2e="desc-span-0">Line one</span><br>'
         '<span data-e2e="desc-span-1"></span><br>'
-        '<span data-e2e="desc-span-2">Строка три</span>'
+        '<span data-e2e="desc-span-2">Line three</span>'
         "</div>"
     )
     out = _extract_tiktok_video_desc_from_html(sample)
     assert out is not None
     assert "\n" in out
-    assert "Строка один" in out
-    assert "Строка три" in out
+    assert "Line one" in out
+    assert "Line three" in out
 
 
 def test_is_tiktok_photo_url() -> None:
@@ -180,7 +180,7 @@ def test_is_tiktok_photo_url() -> None:
 
 
 def test_extract_tiktok_photo_media_display_image_carousel() -> None:
-    """Web отдаёт displayImage.urlList; все слайды должны попасть в список."""
+    """Web returns displayImage.urlList; all slides must be included."""
     html = r"""
     <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
     {
@@ -242,7 +242,7 @@ def test_extract_tiktok_photo_media_display_image_carousel() -> None:
 
 
 def test_extract_tiktok_photo_media_merges_all_image_posts_dedupes_path() -> None:
-    """Все вложенные imagePost сливаем; одинаковый путь — один слайд."""
+    """Merge all nested imagePost entries; same path should map to one slide."""
     html = r"""
     <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
     {"a":{"imagePost":{"images":[{"imageURL":{"urlList":["https://x.example/slide1.jpeg"]}}]}},
@@ -258,7 +258,7 @@ def test_extract_tiktok_photo_media_merges_all_image_posts_dedupes_path() -> Non
 
 
 def test_extract_tiktok_photo_media_equal_length_prefers_merge_over_single_stale() -> None:
-    """Два imagePost одной длины: первый только с одним URL, второй с двумя — раньше брался только первый массив."""
+    """Two imagePost arrays with same length: previously only first array was used."""
     html = r"""
     <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
     {"stale":{"imagePost":{"images":[
@@ -281,7 +281,7 @@ def test_extract_tiktok_photo_media_equal_length_prefers_merge_over_single_stale
 
 
 def test_extract_swiper_slide_image_urls_skips_duplicates() -> None:
-    """Разметка Swiper в DOM: несколько слайдов, дубликаты loop — один URL на кадр."""
+    """Swiper DOM markup: multiple slides, loop duplicates -> one URL per frame."""
     html = """
     <div class="swiper-wrapper">
       <div class="swiper-slide" data-swiper-slide-index="0">
@@ -301,7 +301,7 @@ def test_extract_swiper_slide_image_urls_skips_duplicates() -> None:
 
 
 def test_extract_tiktok_photo_media_photomode_regex_fills_slides() -> None:
-    """Если в JSON один слайд, остальные URL могут быть только в сыром HTML."""
+    """If JSON has one slide, remaining URLs may exist only in raw HTML."""
     html = r"""
     <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
     {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{

@@ -1,4 +1,4 @@
-"""Fallback-скачивание TikTok photo-постов в виде набора изображений."""
+"""Fallback download for TikTok photo posts as image sets."""
 
 from __future__ import annotations
 
@@ -33,9 +33,9 @@ _TT_VIDEO_PATH_RE = re.compile(
 
 
 def tiktok_photo_url_to_video_url(url: str) -> str:
-    """Тот же aweme id: SSR для /photo/ не отдаёт webapp.video-detail с imagePost; /video/ — отдаёт.
+    """Same aweme id: SSR for /photo/ may miss webapp.video-detail with imagePost; /video/ has it.
 
-    yt-dlp TikTokIE матчит только /video/, иначе срабатывает generic и часто падает на чтении HTML.
+    yt-dlp TikTokIE matches only /video/, otherwise generic extractor is used and often fails on HTML.
     """
     raw = (url or "").strip()
     if "/photo/" not in raw.lower():
@@ -54,7 +54,7 @@ def tiktok_photo_url_to_video_url(url: str) -> str:
 
 
 def normalize_input_url(url: str) -> str:
-    """Удаляет трекинг-параметры, мешающие извлечению."""
+    """Removes tracking params that interfere with extraction."""
     try:
         p = urlparse(url.strip())
     except Exception:
@@ -79,7 +79,7 @@ def normalize_input_url(url: str) -> str:
             if redirected:
                 p = urlparse(redirected.strip())
         except Exception:
-            logger.debug("не удалось развернуть short TikTok URL: %s", url)
+            logger.debug("failed to expand short TikTok URL: %s", url)
     keep_q = [
         (k, v)
         for k, v in parse_qsl(p.query, keep_blank_values=True)
@@ -91,7 +91,7 @@ def normalize_input_url(url: str) -> str:
 
 
 def is_tiktok_page_url(url: str) -> bool:
-    """Страница TikTok (видео/фото/профиль по ссылке с tiktok.com)."""
+    """TikTok page URL (video/photo/profile for tiktok.com links)."""
     u = (url or "").strip().lower()
     return "tiktok.com" in u
 
@@ -101,8 +101,8 @@ def build_video_meta_with_tiktok_page_html(
     page_html: str | None,
 ) -> VideoMeta:
     """
-    Универсальная сборка VideoMeta для TikTok: если в HTML есть video-desc, подменяем description
-    (переносы как в браузере), иначе — только поля из info (yt-dlp / JSON).
+    Universal VideoMeta builder for TikTok: if HTML has video-desc, replace description
+    (line breaks as in browser), otherwise use info fields only (yt-dlp / JSON).
     """
     if page_html:
         dom = _extract_tiktok_video_desc_from_html(page_html)
@@ -147,7 +147,7 @@ def _http_download_file(url: str, dest: Path, headers: dict[str, str]) -> None:
 
 
 def _merge_slide_url_lists(primary: list[str], extra: list[str]) -> list[str]:
-    """Порядок: сначала primary, затем новые из extra; дедуп по полной строке URL."""
+    """Order: primary first, then new items from extra; dedupe by full URL string."""
     seen = set(primary)
     out = list(primary)
     for u in extra:
@@ -158,7 +158,7 @@ def _merge_slide_url_lists(primary: list[str], extra: list[str]) -> list[str]:
 
 
 def _fetch_identity(url: str) -> tuple[str, str, str]:
-    """Схема, хост без www, path — чтобы не дублировать запросы с разными query."""
+    """Scheme, host without www, path: avoid duplicate requests with different query strings."""
     try:
         p = urlparse((url or "").strip())
         host = (p.netloc or "").lower()
@@ -171,7 +171,7 @@ def _fetch_identity(url: str) -> tuple[str, str, str]:
 
 
 def _tiktok_seo_canonical_url(html: str) -> str | None:
-    """Канонический URL из SSR (gallery-dl: без webapp.video-detail часто помогает повторный GET)."""
+    """Canonical URL from SSR (gallery-dl pattern: retry GET may help when webapp.video-detail missing)."""
     root = _extract_json_blob(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
     if not root:
         return None
@@ -188,7 +188,7 @@ def _tiktok_seo_canonical_url(html: str) -> str | None:
 
 
 def _tiktok_photo_alt_url_from_video_page_url(video_page_url: str) -> str | None:
-    """@user/video/id → @user/photo/id (тот же aweme) для добора SSR карусели."""
+    """@user/video/id -> @user/photo/id (same aweme) for carousel SSR enrichment."""
     try:
         p = urlparse((video_page_url or "").strip())
     except Exception:
@@ -204,14 +204,14 @@ def _tiktok_photo_alt_url_from_video_page_url(video_page_url: str) -> str | None
 
 
 def _photo_page_supplement_url(original_url: str, fetch_url: str) -> str | None:
-    """Для /photo/ — исходная ссылка; для /video/ — парный /photo/ с тем же id."""
+    """For /photo/: original URL; for /video/: paired /photo/ with same id."""
     if is_tiktok_photo_url(original_url):
         return normalize_input_url(original_url.strip())
     return _tiktok_photo_alt_url_from_video_page_url(fetch_url)
 
 
 def _pick_richest_html_for_meta(*chunks: str | None) -> str | None:
-    """Страница с подписью/DOM или тяжелее SSR — для build_video_meta_with_tiktok_page_html."""
+    """Page with caption/DOM or richer SSR for build_video_meta_with_tiktok_page_html."""
     nonempty = [h for h in chunks if h]
     if not nonempty:
         return None
@@ -250,7 +250,7 @@ def _extract_json_blob(html: str, script_id: str) -> dict[str, Any] | None:
         return None
 
 
-# Корневой контейнер описания в веб-клиенте TikTok (фото и видео).
+# Root description container in TikTok web client (photo and video).
 _TIKTOK_DESC_ROOT_E2E = frozenset(
     {
         "video-desc",
@@ -262,7 +262,7 @@ _TIKTOK_DESC_ROOT_E2E = frozenset(
 
 
 class _TikTokVideoDescDomParser(HTMLParser):
-    """Текст из div[data-e2e=video-desc|…]: <br> → \\n (как в браузере)."""
+    """Text from div[data-e2e=video-desc|...]: <br> -> \\n (as in browser)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -304,7 +304,7 @@ def _extract_tiktok_video_desc_from_div(page_html: str) -> str | None:
         p.feed(page_html)
         p.close()
     except Exception:
-        logger.debug("разбор DOM video-desc не удался", exc_info=True)
+        logger.debug("failed to parse DOM video-desc", exc_info=True)
         return None
     raw = "".join(p._parts)
     if not raw.strip():
@@ -321,7 +321,7 @@ _DESC_SPAN_RE = re.compile(
 
 
 def _extract_tiktok_desc_from_desc_spans(page_html: str) -> str | None:
-    """Fallback: сегменты data-e2e=desc-span-N и <br> между ними → переносы строк."""
+    """Fallback: data-e2e=desc-span-N segments and <br> between them -> line breaks."""
     if "desc-span-" not in page_html.lower():
         return None
     pieces: list[str] = []
@@ -345,7 +345,7 @@ def _extract_tiktok_desc_from_desc_spans(page_html: str) -> str | None:
 
 
 def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
-    """Описание из DOM: контейнер video-desc / photo-desc или сегменты desc-span-*."""
+    """Description from DOM: video-desc/photo-desc container or desc-span-* segments."""
     if not page_html:
         return None
     low = page_html.lower()
@@ -361,8 +361,8 @@ def _extract_tiktok_video_desc_from_html(page_html: str) -> str | None:
     ):
         return None
     from_div = _extract_tiktok_video_desc_from_div(page_html)
-    # desc-span ищется по всему HTML — на странице видео попадают подписи из рекомендаций;
-    # поэтому контейнер data-e2e=video-desc всегда приоритетнее, если там есть текст.
+    # desc-span is searched across full HTML and may include recommendation captions on video pages;
+    # therefore data-e2e=video-desc container is always preferred when text is present.
     if from_div:
         return from_div
     return _extract_tiktok_desc_from_desc_spans(page_html)
@@ -390,7 +390,7 @@ def _is_likely_tiktok_avatar_or_sticker_url(u: str) -> bool:
 
 
 def _best_url_from_image_dict(img: dict) -> str | None:
-    """Один URL на элемент карусели: web отдаёт imageURL и/или displayImage (urlList / url_list)."""
+    """One URL per carousel element: web provides imageURL and/or displayImage (urlList / url_list)."""
     if not isinstance(img, dict):
         return None
     direct = img.get("url") or img.get("downloadAddr") or img.get("playAddr")
@@ -418,7 +418,7 @@ def _best_url_from_image_dict(img: dict) -> str | None:
 
 
 def _iter_image_post_image_lists(blob: dict[str, Any]) -> Any:
-    """Все массивы images/imageInfos из каждого вложенного imagePost (SSR часто дублирует пост разной полноты)."""
+    """All images/imageInfos arrays from each nested imagePost (SSR often duplicates post with different completeness)."""
     for d in _iter_dicts(blob):
         img_post = d.get("imagePost")
         if not isinstance(img_post, dict):
@@ -429,7 +429,7 @@ def _iter_image_post_image_lists(blob: dict[str, Any]) -> Any:
 
 
 def _best_url_from_srcset(srcset: str) -> str | None:
-    """Берём URL с максимальным width из srcset (или последний фрагмент)."""
+    """Take URL with max width from srcset (or last fragment)."""
     best_u: str | None = None
     best_w = -1
     for part in (srcset or "").split(","):
@@ -496,7 +496,7 @@ def _looks_like_tiktok_slide_cdn_url(u: str) -> bool:
 
 
 class _SwiperSlideImgParser(HTMLParser):
-    """URL из <div class=swiper-slide> + <img> (без swiper-slide-duplicate — loop Swiper)."""
+    """URLs from <div class=swiper-slide> + <img> (excluding swiper-slide-duplicate loop items)."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -544,7 +544,7 @@ def _extract_swiper_slide_image_urls(page_html: str) -> list[str]:
         p.feed(page_html)
         p.close()
     except Exception:
-        logger.debug("разбор swiper-slide для TikTok photo не удался", exc_info=True)
+        logger.debug("failed to parse swiper-slide for TikTok photo", exc_info=True)
         return []
     return p.urls
 
@@ -557,7 +557,7 @@ _PHOTOMODE_PLAIN_RE = re.compile(
     r"https://[^\s\"'<>]+?(?:photomode|tplv-photomode)[^\s\"'<>]+?\.(?:jpe?g|webp)(?:\?[^\s\"'<>]*)?",
     re.IGNORECASE,
 )
-# Вариант без подстроки photomode: tos-*-i-photomode-* в пути (короткий сегмент перед файлом).
+# Variant without photomode substring: tos-*-i-photomode-* in path (short segment before filename).
 _TIKTOK_PHOTO_TOS_PLAIN_RE = re.compile(
     r"https://[^\s\"'<>]+?/tos-[^/\s\"'<>]+?-photomode-[^/\s\"'<>]+?/[^\s\"'<>]+?\.(?:jpe?g|webp)(?:\?[^\s\"'<>]*)?",
     re.IGNORECASE,
@@ -578,8 +578,8 @@ def _extract_tiktok_photo_media(html: str) -> tuple[list[str], str | None, str |
     image_urls: list[str] = []
     desc: str | None = None
     uploader: str | None = None
-    # Как в 1467a4e: дедуп только по полной строке URL. Дедуп по path ломал карусели
-    # (разные слайды с одинаковым path и разными query / зеркала CDN).
+    # As in 1467a4e: dedupe only by full URL string. Dedupe by path broke carousels
+    # (different slides with same path and different query / CDN mirrors).
     seen_urls: set[str] = set()
 
     def add_slide_url(u: str) -> None:
@@ -690,7 +690,7 @@ def _extract_tiktok_oembed(
 
 
 def tiktok_oembed_title(url: str) -> str | None:
-    """Поле title из oEmbed TikTok (часто совпадает с подписью к посту)."""
+    """Title field from TikTok oEmbed (often matches post caption)."""
     raw = normalize_input_url((url or "").strip())
     if not raw:
         return None
@@ -702,9 +702,9 @@ def tiktok_oembed_title(url: str) -> str | None:
 
 def tiktok_caption_from_page_or_oembed(url: str) -> str | None:
     """
-    Подпись без yt-dlp и без GET страницы TikTok (без WAF): только oEmbed.
-    Нужен при cache hit видео в чате, когда file_id уже есть, а описание не сохранялось.
-    HTML/DOM для подписи оставляем только в ветке фото-карусели (download_tiktok_photo_page).
+    Caption without yt-dlp and without TikTok page GET (no WAF): oEmbed only.
+    Needed on chat video cache hit when file_id exists but caption was not stored.
+    Keep HTML/DOM caption extraction only in photo-carousel branch (download_tiktok_photo_page).
     """
     raw = normalize_input_url((url or "").strip())
     if not raw or not is_tiktok_page_url(raw):
@@ -719,19 +719,19 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
     fetch_url = tiktok_photo_url_to_video_url(url)
     if fetch_url != url:
         logger.info(
-            "TikTok photo: загружаем HTML как /video/ (тот же id), в SSR для /photo/ нет imagePost"
+            "TikTok photo: fetch HTML as /video/ (same id), because /photo/ SSR has no imagePost"
         )
 
     html_primary = fetch_tiktok_page_html(fetch_url)
     html_for_meta: list[str | None] = [html_primary]
     if not html_primary:
-        logger.error("не удалось загрузить TikTok photo-страницу")
+        logger.error("failed to fetch TikTok photo page")
         return [], VideoMeta.fallback()
 
     urls, desc, uploader = _extract_tiktok_photo_media(html_primary)
     tried: set[tuple[str, str, str]] = {_fetch_identity(fetch_url)}
 
-    # Повторный GET по canonical из SSR (паттерн gallery-dl): другой путь/хост → полнее webapp.video-detail.
+    # Retry GET by canonical URL from SSR (gallery-dl pattern): different path/host -> richer webapp.video-detail.
     canon = _tiktok_seo_canonical_url(html_primary)
     if canon:
         canon_norm = normalize_input_url(canon)
@@ -750,7 +750,7 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
                 merged = _merge_slide_url_lists(urls, u_canon)
                 if len(merged) > len(urls):
                     logger.info(
-                        "TikTok photo: добор по seo.abtest.canonical, слайдов %s → %s",
+                        "TikTok photo: enrichment by seo.abtest.canonical, slides %s -> %s",
                         len(urls),
                         len(merged),
                     )
@@ -758,7 +758,7 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
                 desc = desc or d_canon
                 uploader = uploader or up_canon
 
-    # Мало кадров: исходный /photo/ или пара @user/photo/id для ссылки /video/.
+    # Too few frames: try original /photo/ or paired @user/photo/id for /video/ URL.
     if len(urls) <= 1:
         supp = _photo_page_supplement_url(url, fetch_url)
         if supp:
@@ -772,7 +772,7 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
                     merged = _merge_slide_url_lists(urls, u_supp)
                     if len(merged) > len(urls):
                         logger.info(
-                            "TikTok photo: добор HTML страницы /photo/, слайдов %s → %s",
+                            "TikTok photo: enrichment from /photo/ HTML page, slides %s -> %s",
                             len(urls),
                             len(merged),
                         )
@@ -787,10 +787,10 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
         if not desc and title:
             desc = title
     if not urls:
-        logger.warning("TikTok photo fallback: не найдено ссылок на изображения")
+        logger.warning("TikTok photo fallback: no image URLs found")
         return [], VideoMeta.fallback()
 
-    logger.info("TikTok photo fallback: найдено изображений: %s", len(urls))
+    logger.info("TikTok photo fallback: images found: %s", len(urls))
     meta_html = _pick_richest_html_for_meta(*html_for_meta)
     meta = build_video_meta_with_tiktok_page_html(
         {
@@ -812,5 +812,5 @@ def download_tiktok_photo_page(url: str, out_dir: Path) -> tuple[list[Path], Vid
             _http_download_file(img_url, dest, TIKTOK_BROWSER_HEADERS)
             paths.append(dest)
         except (urllib.error.URLError, OSError, TimeoutError):
-            logger.exception("скачивание TikTok photo кадра %s не удалось", i)
+            logger.exception("TikTok photo frame %s download failed", i)
     return paths, meta

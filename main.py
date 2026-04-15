@@ -1,4 +1,4 @@
-"""Точка входа: логирование, очередь загрузок, polling."""
+"""Entry point: logging, download queue, polling."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class _JobIdFilter(logging.Filter):
 
 
 class _DemoteTelegramBotApiHttpxFilter(logging.Filter):
-    """INFO httpx об успешных вызовах Bot API (polling, send*, deleteMessage, …) → DEBUG."""
+    """Downgrade successful Bot API httpx INFO logs to DEBUG."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if record.name != "httpx" or record.levelno != logging.INFO:
@@ -80,7 +80,7 @@ def main() -> None:
             f"{'/'.join(str(x) for x in err['loc'])}: {err['msg']}"
             for err in e.errors()
         )
-        raise SystemExit(f"Ошибка конфигурации: {msgs}") from e
+        raise SystemExit(f"Configuration error: {msgs}") from e
 
     _setup_logging(settings.log_level)
 
@@ -164,12 +164,12 @@ def main() -> None:
 
     log = logging.getLogger(__name__)
     log.info(
-        "Бот запущен (воркеров очереди: %s)",
+        "Bot started (queue workers: %s)",
         settings.download_workers,
     )
     if settings.use_webhook:
         if not settings.webhook_url:
-            raise SystemExit("USE_WEBHOOK=true требует WEBHOOK_URL")
+            raise SystemExit("USE_WEBHOOK=true requires WEBHOOK_URL")
         path = settings.webhook_path
         if not path.startswith("/"):
             path = "/" + path

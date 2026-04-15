@@ -1,4 +1,4 @@
-"""Строки интерфейса приложения (JSON-локали), не привязаны к Telegram API."""
+"""Application UI strings (JSON locales), independent from Telegram API."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def t(locale: str, key: str, **kwargs: Any) -> str:
 
 
 def effective_locale_for_telegram_user(telegram_language_code: str | None) -> str:
-    """Локаль UI для пользователя без сохранённых prefs (отказ в доступе и т.п.)."""
+    """UI locale for user without stored prefs (access denied, etc.)."""
     from app.config import get_settings
 
     settings = get_settings()
@@ -91,7 +91,7 @@ def effective_locale_for_telegram_user(telegram_language_code: str | None) -> st
 
 
 def _ru_files_word_plural_key(n: int) -> str:
-    """Ключ messages.* для формы слова «файл» (рус. правила 1/2–4/5+)."""
+    """messages.* key for word-form variants of "file" (RU plural rules)."""
     n_abs = abs(int(n)) % 100
     if 11 <= n_abs <= 14:
         return "files_word_many"
@@ -104,7 +104,7 @@ def _ru_files_word_plural_key(n: int) -> str:
 
 
 def inline_gallery_hint_title(locale: str, count: int) -> str:
-    """Заголовок inline-подсказки для альбома (корректное склонение для ru)."""
+    """Inline hint title for album (correct RU pluralization)."""
     loc = normalize_locale_code(locale) or "en"
     if count == 1:
         return t(loc, "inline_gallery_title_one")
@@ -123,7 +123,7 @@ def inline_gallery_hint_description(locale: str, count: int) -> str:
 
 
 def map_download_error_to_message(exc: Exception, locale: str) -> str:
-    """Текст ошибки скачивания для пользователя (ключи в locales/*.json)."""
+    """User-facing download error text (keys in locales/*.json)."""
     if isinstance(exc, QueueOverloadedError):
         return t(locale, "err_queue_overloaded")
     if isinstance(exc, QueueStoppedError):

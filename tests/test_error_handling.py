@@ -1,4 +1,4 @@
-"""Тесты глобального error handler (ветки update и локаль без prefs)."""
+"""Tests for global error handler (update paths and locale without prefs)."""
 
 from __future__ import annotations
 

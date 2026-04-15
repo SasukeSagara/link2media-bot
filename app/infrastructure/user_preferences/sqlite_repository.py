@@ -1,4 +1,4 @@
-"""SQLite-репозиторий пользовательских настроек."""
+"""SQLite repository for user preferences."""
 
 from __future__ import annotations
 

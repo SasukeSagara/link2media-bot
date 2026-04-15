@@ -1,5 +1,5 @@
-"""Исключения очереди (маппятся в application-слой)."""
+"""Queue exceptions (mapped to application layer)."""
 
 
 class UserPendingLimitExceeded(Exception):
-    """У пользователя слишком много незавершённых задач в очереди."""
+    """User has too many pending tasks in queue."""

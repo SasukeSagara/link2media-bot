@@ -1,4 +1,4 @@
-"""Команды start/help и обработка текста / inline по URL."""
+"""start/help commands and URL text/inline handling."""
 
 from __future__ import annotations
 

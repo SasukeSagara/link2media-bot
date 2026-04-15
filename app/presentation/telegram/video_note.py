@@ -1,4 +1,4 @@
-"""Подготовка видео для Telegram video note (ffmpeg)."""
+"""Prepare video for Telegram video note (ffmpeg)."""
 
 from __future__ import annotations
 

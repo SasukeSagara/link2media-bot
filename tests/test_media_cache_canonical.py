@@ -1,4 +1,4 @@
-"""Ключ кеша: TikTok /photo/ и /video/ с тем же id совпадают."""
+"""Cache key: TikTok /photo/ and /video/ with same id match."""
 
 from app.infrastructure.media_cache.canonical import canonical_media_url, media_url_fingerprint
 

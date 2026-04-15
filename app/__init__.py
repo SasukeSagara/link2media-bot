@@ -1,1 +1,1 @@
-"""Пакет бота: конфиг, очередь загрузок, источники видео."""
+"""Bot package: config, download queue, video sources."""

@@ -1,11 +1,12 @@
 """
-HTTP к страницам TikTok (HTML для SSR/DOM).
+HTTP for TikTok pages (HTML for SSR/DOM).
 
-WAF: при ответе «Please wait…» без __UNIVERSAL_DATA__ — извлекаем challenge из
-страницы, решаем SHA256-перебор как в yt_dlp.extractor.tiktok.TikTokBaseIE, повторяем GET с Cookie.
+WAF flow: when response is "Please wait..." without __UNIVERSAL_DATA__,
+extract challenge from page, solve SHA256 brute force as in
+yt_dlp.extractor.tiktok.TikTokBaseIE, then retry GET with Cookie.
 
-Персистентного кеша HTML нет: каждый вызов fetch_tiktok_page_html — сетевой запрос
-(кроме повторного GET внутри одного вызова после решения challenge).
+No persistent HTML cache: every fetch_tiktok_page_html call is a network request
+(except one retry GET inside the same call after challenge solving).
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ TIKTOK_BROWSER_HEADERS: dict[str, str] = {
 
 
 def _b64_decode_loose(data: str) -> bytes:
-    """Декодирование base64 из атрибута class (как в yt-dlp TikTokIE)."""
+    """Decode base64 from class attribute (as in yt-dlp TikTokIE)."""
     s = (data or "").strip()
     if not s:
         raise ValueError("empty b64")
@@ -60,8 +61,8 @@ def _p_elem_class_by_id(html: str, elem_id: str) -> str | None:
 
 def solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
     """
-    TikTok отдаёт страницу «Please wait…» + challenge в <p id=cs class=base64(json)>.
-    Алгоритм совпадает с yt_dlp.extractor.tiktok.TikTokBaseIE._solve_challenge_and_set_cookies.
+    TikTok returns "Please wait..." page + challenge in <p id=cs class=base64(json)>.
+    Algorithm matches yt_dlp.extractor.tiktok.TikTokBaseIE._solve_challenge_and_set_cookies.
     """
     if "Please wait..." not in webpage:
         return None
@@ -72,7 +73,7 @@ def solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
         raw = _b64_decode_loose(cs_b64)
         challenge_data: Any = json.loads(raw.decode("utf-8"))
     except (ValueError, json.JSONDecodeError, UnicodeDecodeError, OSError):
-        logger.debug("TikTok WAF: не разобрали payload в id=cs", exc_info=True)
+        logger.debug("TikTok WAF: failed to parse payload in id=cs", exc_info=True)
         return None
     if not isinstance(challenge_data, dict):
         return None
@@ -87,7 +88,7 @@ def solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
         a_bytes = _b64_decode_loose(a_raw)
         expected_digest = _b64_decode_loose(c_raw)
     except (ValueError, OSError):
-        logger.debug("TikTok WAF: не декодировали v.a / v.c", exc_info=True)
+        logger.debug("TikTok WAF: failed to decode v.a / v.c", exc_info=True)
         return None
     base_hash = hashlib.sha256(a_bytes)
     solved = False
@@ -99,11 +100,11 @@ def solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
             solved = True
             break
     if not solved:
-        logger.warning("TikTok WAF: не удалось подобрать challenge (hash)")
+        logger.warning("TikTok WAF: failed to solve challenge (hash)")
         return None
     wci_name = _p_elem_class_by_id(webpage, "wci")
     if not wci_name:
-        logger.warning("TikTok WAF: нет id=wci (имя cookie)")
+        logger.warning("TikTok WAF: missing id=wci (cookie name)")
         return None
     wci_value = base64.b64encode(
         json.dumps(challenge_data, separators=(",", ":")).encode("utf-8")
@@ -117,7 +118,7 @@ def solve_tiktok_waf_challenge_cookies(webpage: str) -> dict[str, str] | None:
 
 
 def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None:
-    """Сырой HTML страницы TikTok. При WAF — один повторный GET с cookie challenge."""
+    """Raw TikTok page HTML. On WAF, performs one retry GET with challenge cookie."""
 
     def _get(cookie_header: str | None) -> str | None:
         h = {k: v for k, v in TIKTOK_BROWSER_HEADERS.items() if v}
@@ -128,7 +129,7 @@ def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None
             with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                 return resp.read().decode("utf-8", errors="ignore")
         except (urllib.error.URLError, OSError, TimeoutError):
-            logger.debug("TikTok: не удалось загрузить HTML: %s", url, exc_info=True)
+            logger.debug("TikTok: failed to fetch HTML: %s", url, exc_info=True)
             return None
 
     body = _get(None)
@@ -141,12 +142,12 @@ def fetch_tiktok_page_html(url: str, *, timeout_sec: float = 60.0) -> str | None
             retry = _get(ck)
             if retry and len(retry) > len(body):
                 logger.info(
-                    "TikTok: повторный GET после WAF-challenge, байт %s → %s",
+                    "TikTok: retry GET after WAF challenge, bytes %s -> %s",
                     len(body),
                     len(retry),
                 )
                 return retry
             if retry and "__UNIVERSAL_DATA_FOR_REHYDRATION__" in retry:
-                logger.info("TikTok: повторный GET после WAF-challenge (есть SSR)")
+                logger.info("TikTok: retry GET after WAF challenge (SSR present)")
                 return retry
     return body

@@ -1,4 +1,4 @@
-"""Очередь загрузок: воркеры, bounded queue, graceful shutdown."""
+"""Download queue: workers, bounded queue, graceful shutdown."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class DownloadQueue:
 
     @property
     def is_accepting_jobs(self) -> bool:
-        """False во время остановки или до start()."""
+        """False while stopping or before start()."""
         return self._running and not self._stopping
 
     async def start(self) -> None:
@@ -55,7 +55,7 @@ class DownloadQueue:
                 asyncio.create_task(self._worker_loop(i), name=f"download-worker-{i}")
             )
         self._running = True
-        logger.info("Очередь загрузок: %s воркер(ов)", self._worker_count)
+        logger.info("Download queue: %s worker(s)", self._worker_count)
 
     async def stop(self, *, drain_timeout_sec: float = 10.0) -> None:
         if not self._running:
@@ -64,17 +64,17 @@ class DownloadQueue:
         try:
             await asyncio.wait_for(self._queue.join(), timeout=drain_timeout_sec)
         except asyncio.TimeoutError:
-            logger.warning("Очередь загрузок: drain timeout after %.1fs", drain_timeout_sec)
+            logger.warning("Download queue: drain timeout after %.1fs", drain_timeout_sec)
         for _ in self._workers:
             await self._queue.put((None, None, "shutdown", time.monotonic(), None))
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
         self._running = False
         self._user_active.clear()
-        logger.info("Очередь загрузок остановлена")
+        logger.info("Download queue stopped")
 
     async def _worker_loop(self, idx: int) -> None:
-        logger.debug("worker %s запущен", idx)
+        logger.debug("worker %s started", idx)
         while True:
             fn, fut, job_id, enqueued_at, _uid = await self._queue.get()
             try:

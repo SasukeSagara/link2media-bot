@@ -1,4 +1,4 @@
-"""Application-сервис скачивания и подготовки результатов."""
+"""Application service for downloading and preparing results."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ class PreparedMessageResult:
 
 
 class DownloadService:
-    """Координирует скачивание и post-processing без Telegram transport-логики."""
+    """Coordinates download and post-processing without Telegram transport logic."""
 
     def __init__(self, queue: DownloadQueue) -> None:
         self._queue = queue

@@ -1,4 +1,4 @@
-"""Ядро yt-dlp: extract → playlist / только изображения / одно видео (без TikTok-веток)."""
+"""yt-dlp core: extract -> playlist / images-only / single video (no TikTok branches)."""
 
 from __future__ import annotations
 
@@ -29,14 +29,14 @@ def download_ytdlp_core(
     build_meta: Callable[[dict[str, Any], str | None], VideoMeta],
 ) -> DownloadResult:
     """
-    Скачивание по URL, уже пригодному для yt-dlp.
-    build_meta(info, page_html) — сборка VideoMeta (plain build_video_meta или TikTok HTML merge).
+    Download by URL already suitable for yt-dlp.
+    build_meta(info, page_html) builds VideoMeta (plain build_video_meta or TikTok HTML merge).
     """
     meta_fb = VideoMeta.fallback()
     try:
         info = extract_info(ytdlp_url)
     except Exception:
-        logger.exception("yt-dlp: extract_info не удался")
+        logger.exception("yt-dlp: extract_info failed")
         return DownloadResult.video(None, meta_fb)
 
     if not info:

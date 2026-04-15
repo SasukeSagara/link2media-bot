@@ -1,4 +1,4 @@
-"""Порядок resolve_media_cache_hit с учётом prefer_video_note."""
+"""resolve_media_cache_hit order with prefer_video_note."""
 
 from app.infrastructure.media_cache import (
     MEDIA_CACHE_PROFILE_GALLERY,
@@ -129,8 +129,8 @@ def test_resolve_includes_caption_from_cache_row() -> None:
         MEDIA_CACHE_PROFILE_VIDEO,
         pv,
         ("vid",),
-        caption="Реальная подпись поста",
+        caption="Real post caption",
     )
     hit = resolve_media_cache_hit(r, _URL, pv, prefer_video_note=False)
     assert hit is not None
-    assert hit.caption == "Реальная подпись поста"
+    assert hit.caption == "Real post caption"

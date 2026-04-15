@@ -1,4 +1,4 @@
-"""Оркестрация скачивания и доставки по URL (чат и inline)."""
+"""URL download and delivery orchestration (chat and inline)."""
 
 from __future__ import annotations
 
@@ -245,7 +245,7 @@ async def run_chat_url_flow(
                         caption=result.meta.caption,
                     )
                     logger.info(
-                        "chat: кеш PUT gallery slides=%s key=%s…",
+                        "chat: cache PUT gallery slides=%s key=%s…",
                         n_ids,
                         media_url_fingerprint(url)[:16],
                     )
@@ -255,7 +255,7 @@ async def run_chat_url_flow(
                     and not ids_complete
                 ):
                     logger.warning(
-                        "chat: gallery не записана в кеш: file_ids=%s слайдов=%s",
+                        "chat: gallery not written to cache: file_ids=%s slides=%s",
                         n_ids,
                         n_paths,
                     )
@@ -450,7 +450,7 @@ async def run_inline_query_flow(
     canon_u = canonical_media_url(url)
     if hit is not None:
         logger.info(
-            "inline: кеш HIT profile=%s items=%s caption=%s key=%s…",
+            "inline: cache HIT profile=%s items=%s caption=%s key=%s…",
             hit.profile,
             len(hit.file_ids),
             bool(hit.caption),
@@ -458,7 +458,7 @@ async def run_inline_query_flow(
         )
     else:
         logger.info(
-            "inline: кеш MISS key=%s… repo=%s canon=%s",
+            "inline: cache MISS key=%s… repo=%s canon=%s",
             fp_short,
             "on" if repo is not None else "off",
             canon_u if len(canon_u) <= 160 else canon_u[:157] + "…",
@@ -515,7 +515,7 @@ async def run_inline_query_flow(
                 repo.delete(h, hit.profile, pv)
 
     logger.info(
-        "inline: загрузка (кеш пустой) timeout=%.1fs",
+        "inline: download (empty cache) timeout=%.1fs",
         s.inline_timeout_sec,
     )
     try:
@@ -580,7 +580,7 @@ async def run_inline_query_flow(
                     caption=meta.caption,
                 )
                 logger.info(
-                    "inline: кеш PUT gallery slides=%s key=%s…",
+                    "inline: cache PUT gallery slides=%s key=%s…",
                     len(file_ids),
                     media_url_fingerprint(url)[:16],
                 )

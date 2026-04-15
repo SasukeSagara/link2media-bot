@@ -1,4 +1,4 @@
-"""Регистрируемые хендлеры Telegram-бота (подпакет presentation.telegram.handlers)."""
+"""Telegram bot handlers exposed by presentation.telegram.handlers package."""
 
 from __future__ import annotations
 

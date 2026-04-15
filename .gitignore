@@ -5,12 +5,13 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache
+.mypy_cache
 
 # Virtual environments
 .venv
 
-# Секреты
+# Secrets
 .env
 .env.*
 .cursor
-.pytest_cache

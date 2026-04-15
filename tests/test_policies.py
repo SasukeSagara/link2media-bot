@@ -19,7 +19,7 @@ def test_collect_image_only_formats_filters_non_images() -> None:
 
 
 def test_collect_image_only_formats_empty_ext_with_image_url() -> None:
-    """yt-dlp иногда не заполняет ext у слайдов карусели TikTok."""
+    """yt-dlp sometimes omits ext for TikTok carousel slides."""
     info = {
         "formats": [
             {"vcodec": "none", "url": "https://cdn.example/a.webp?x=1"},

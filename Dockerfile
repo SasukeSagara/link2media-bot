@@ -16,12 +16,12 @@ RUN if [ "$INSTALL_FFMPEG" = "true" ]; then \
       rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Зависимости отдельным слоем
+# Dependencies in a separate layer
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-cache --no-dev
 
-# Весь код приложения (при сомнениях в кэше: docker compose build --no-cache)
+# Full application code (if cache is suspicious: docker compose build --no-cache)
 COPY . .
 
-# Запуск из виртуального окружения uv
+# Run from uv virtual environment
 CMD ["uv", "run", "--frozen", "--no-dev", "python", "main.py"]

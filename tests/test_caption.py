@@ -15,35 +15,35 @@ def test_build_caption_payload_empty_link_text_uses_i18n() -> None:
         include_original_link=True,
         original_url="https://example.com/v",
         link_text="",
-        locale="ru",
+        locale="en",
     )
     assert payload.text is not None
-    assert "Перейти к оригиналу" in payload.text
+    assert "Open original" in payload.text
 
 
 def test_build_caption_payload_with_original_link() -> None:
     payload = build_caption_payload(
-        base_caption="Описание",
+        base_caption="Description",
         include_original_link=True,
         original_url="https://example.com/video/1",
         link_text="Open original",
     )
-    assert payload.text == "Описание\n\nOpen original"
+    assert payload.text == "Description\n\nOpen original"
     assert len(payload.entities) == 1
     entity = payload.entities[0]
     assert entity.url == "https://example.com/video/1"
-    assert entity.offset == len("Описание\n\n")
+    assert entity.offset == len("Description\n\n")
     assert entity.length == len("Open original")
 
 
 def test_build_caption_payload_skips_link_on_invalid_url() -> None:
     payload = build_caption_payload(
-        base_caption="Описание",
+        base_caption="Description",
         include_original_link=True,
         original_url="ftp://example.com/video/1",
         link_text="Open original",
     )
-    assert payload.text == "Описание"
+    assert payload.text == "Description"
     assert payload.entities == ()
 
 
@@ -130,7 +130,7 @@ def test_build_caption_payload_html_in_base() -> None:
 
 
 def test_plain_text_entities_hashtag_and_url() -> None:
-    text = "Смотри https://example.com/a #тест @user1"
+    text = "See https://example.com/a #tag @user1"
     ent = plain_text_entities(text)
     types = {e.type for e in ent}
     assert MessageEntity.URL in types

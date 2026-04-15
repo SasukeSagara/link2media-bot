@@ -1,57 +1,57 @@
-# Конфигурация
+# Configuration
 
-Приложение использует `pydantic-settings` и читает:
+The application uses `pydantic-settings` and reads:
 
-- переменные окружения;
-- `.env` в корне проекта (если есть).
+- environment variables;
+- `.env` in the project root (if present).
 
-Переменные окружения имеют приоритет над `.env`.
+Environment variables override `.env`.
 
-## Основные параметры
+## Main parameters
 
-- `BOT_TOKEN` — токен Telegram бота.
-- `LOG_LEVEL` — уровень логирования (`INFO`, `DEBUG`, ...).
-- `TELEGRAM_CACHE_CHAT_ID` — чат для кэширования inline `file_id`.
-- `INLINE_TIMEOUT_SEC` — таймаут inline-сценария.
-- `DOWNLOAD_WORKERS` — число воркеров очереди.
-- `MAX_QUEUE_SIZE` — максимальный размер очереди.
-- `QUEUE_SHUTDOWN_TIMEOUT_SEC` — ожидание drain очереди при shutdown.
-- `MAX_VIDEO_BYTES` — лимит видео для отправки.
-- `MAX_PHOTO_BYTES` — лимит фото для галереи.
-- `TELEGRAM_ALBUM_MAX` — размер чанка медиа-группы (2..10).
-- `NETWORK_RETRY_ATTEMPTS` — число retry сетевых операций.
-- `NETWORK_RETRY_BASE_DELAY_SEC` — базовая задержка retry.
-- `TEMP_DIR_PREFIX` — префикс временных директорий задач.
-- `ALLOWED_USER_IDS` — whitelist пользователей (через запятую).
-- `SEND_ORIGINAL_CAPTION` — отправлять оригинальное описание.
-- `SEND_ORIGINAL_LINK` — добавлять кликабельную ссылку на оригинал в caption (работает вместе с `SEND_ORIGINAL_CAPTION`).
-- `PREFER_VIDEO_NOTE` — предпочитать отправку в формате video note (обычные сообщения).
-- `USER_PREFS_DB_PATH` — путь к SQLite БД пользовательских оверрайдов.
-- `DEFAULT_LOCALE` — дефолтная локаль интерфейса бота (например, `en`).
-- `SUPPORTED_LOCALES` — поддерживаемые локали (CSV, например `en,ru,de`).
+- `BOT_TOKEN` — Telegram bot token.
+- `LOG_LEVEL` — log level (`INFO`, `DEBUG`, ...).
+- `TELEGRAM_CACHE_CHAT_ID` — chat used to cache inline `file_id`.
+- `INLINE_TIMEOUT_SEC` — timeout for the inline flow.
+- `DOWNLOAD_WORKERS` — number of queue workers.
+- `MAX_QUEUE_SIZE` — maximum queue size.
+- `QUEUE_SHUTDOWN_TIMEOUT_SEC` — queue drain timeout on shutdown.
+- `MAX_VIDEO_BYTES` — max video size allowed for sending.
+- `MAX_PHOTO_BYTES` — max photo size allowed for gallery sending.
+- `TELEGRAM_ALBUM_MAX` — media-group chunk size (2..10).
+- `NETWORK_RETRY_ATTEMPTS` — retry attempts for network operations.
+- `NETWORK_RETRY_BASE_DELAY_SEC` — base retry delay.
+- `TEMP_DIR_PREFIX` — temporary job directory prefix.
+- `ALLOWED_USER_IDS` — allowed user whitelist (comma-separated).
+- `SEND_ORIGINAL_CAPTION` — send original source caption text.
+- `SEND_ORIGINAL_LINK` — append clickable source link in caption (works with `SEND_ORIGINAL_CAPTION`).
+- `PREFER_VIDEO_NOTE` — prefer sending as video note (regular chat messages).
+- `USER_PREFS_DB_PATH` — path to SQLite DB with per-user overrides.
+- `DEFAULT_LOCALE` — default bot interface locale (for example, `en`).
+- `SUPPORTED_LOCALES` — supported locales (CSV, for example `en,ru,de`).
 
-## Персональные настройки через `/settings`
+## Per-user settings via `/settings`
 
-Пользователь может управлять частью опций через интерфейс бота:
+Users can control part of the options through the bot UI:
 
-- `SEND_ORIGINAL_CAPTION` (персональный toggle);
-- `PREFER_VIDEO_NOTE` (персональный toggle);
-- `INTERFACE_LANGUAGE` (персональный выбор языка интерфейса).
+- `SEND_ORIGINAL_CAPTION` (per-user toggle);
+- `PREFER_VIDEO_NOTE` (per-user toggle);
+- `INTERFACE_LANGUAGE` (per-user UI language selection).
 
-Приоритет значений:
+Value priority:
 
-- если для пользователя задан override, используется он;
-- если override отсутствует (`NULL`), используется `language_code` из Telegram (best effort);
-- если Telegram-локаль не поддерживается, используется глобальный `DEFAULT_LOCALE`.
+- if a user override exists, it is used;
+- if the override is missing (`NULL`), Telegram `language_code` is used (best effort);
+- if Telegram locale is not supported, global `DEFAULT_LOCALE` is used.
 
-## Локали и нормализация
+## Locales and normalization
 
-- Коды локалей нормализуются к базовому языку: `ru-RU`/`ru_RU` -> `ru`.
-- Если `DEFAULT_LOCALE` не входит в `SUPPORTED_LOCALES`, используется первая локаль из `SUPPORTED_LOCALES`.
+- Locale codes are normalized to base language: `ru-RU`/`ru_RU` -> `ru`.
+- If `DEFAULT_LOCALE` is not in `SUPPORTED_LOCALES`, the first locale from `SUPPORTED_LOCALES` is used.
 
-## Практика для production
+## Production recommendations
 
-- Не храните `BOT_TOKEN` в репозитории.
-- Используйте отдельный cache chat для стабильного inline.
-- Для публичного инстанса ограничивайте доступ через `ALLOWED_USER_IDS`.
-- Подбирайте `DOWNLOAD_WORKERS` и `MAX_QUEUE_SIZE` по метрикам нагрузки.
+- Do not store `BOT_TOKEN` in the repository.
+- Use a separate cache chat for stable inline behavior.
+- Restrict access via `ALLOWED_USER_IDS` for public instances.
+- Tune `DOWNLOAD_WORKERS` and `MAX_QUEUE_SIZE` using workload metrics.

@@ -1,4 +1,4 @@
-"""Настройки из переменных окружения (pydantic-settings)."""
+"""Settings from environment variables (pydantic-settings)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 class Settings(BaseSettings):
     """
-    Имена переменных окружения — как раньше (BOT_TOKEN, TELEGRAM_CACHE_CHAT_ID, …).
-    Опционально читается файл `.env` в рабочей директории (если есть);
-    переменные среды имеют приоритет над файлом.
+    Environment variable names remain unchanged (BOT_TOKEN, TELEGRAM_CACHE_CHAT_ID, ...).
+    Optionally reads `.env` from the working directory (if present);
+    environment variables take precedence over file values.
     """
 
     model_config = SettingsConfigDict(
@@ -26,13 +26,13 @@ class Settings(BaseSettings):
     bot_token: str = Field(
         ...,
         min_length=1,
-        description="Токен Telegram-бота",
+        description="Telegram bot token",
         validation_alias="BOT_TOKEN",
     )
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
     cache_chat_id: int | None = Field(
         default=None,
-        description="Канал/супергруппа для кэша inline",
+        description="Channel/supergroup for inline cache",
         validation_alias="TELEGRAM_CACHE_CHAT_ID",
     )
     inline_timeout_sec: float = Field(
@@ -82,13 +82,13 @@ class Settings(BaseSettings):
         validation_alias="NETWORK_RETRY_BASE_DELAY_SEC",
     )
     temp_dir_prefix: str = Field(
-        default="ttd_job_",
+        default="l2m_job_",
         min_length=1,
         validation_alias="TEMP_DIR_PREFIX",
     )
     allowed_user_ids: frozenset[int] | None = Field(
         default=None,
-        description="Пусто — все пользователи; иначе только перечисленные id",
+        description="Empty means all users; otherwise only listed IDs",
         validation_alias="ALLOWED_USER_IDS",
     )
     send_original_caption: bool = Field(
@@ -119,45 +119,45 @@ class Settings(BaseSettings):
     )
     max_pending_per_user: int | None = Field(
         default=None,
-        description="Макс. незавершённых загрузок на user_id; None — без лимита (1–100)",
+        description="Max pending downloads per user_id; None means unlimited (1-100)",
         validation_alias="MAX_PENDING_PER_USER",
     )
     rate_limit_max_per_minute: int = Field(
         default=0,
         ge=0,
         le=10_000,
-        description="Запросов с URL на пользователя в минуту; 0 — выкл.",
+        description="URL requests per user per minute; 0 means disabled",
         validation_alias="RATE_LIMIT_MAX_PER_MINUTE",
     )
     circuit_breaker_threshold: int = Field(
         default=0,
         ge=0,
         le=100,
-        description="Подряд неудачных extract yt-dlp до открытия circuit; 0 — выкл.",
+        description="Consecutive failed yt-dlp extracts before opening circuit; 0 means disabled",
         validation_alias="CIRCUIT_BREAKER_THRESHOLD",
     )
     circuit_breaker_cooldown_sec: float = Field(
         default=120.0,
         ge=5.0,
         le=3600.0,
-        description="Пауза после открытия circuit (секунды)",
+        description="Cooldown after opening circuit (seconds)",
         validation_alias="CIRCUIT_BREAKER_COOLDOWN_SEC",
     )
     media_cache_db_path: str | None = Field(
         default=None,
-        description="SQLite для кэша file_id; None — кэш выключен",
+        description="SQLite path for file_id cache; None disables cache",
         validation_alias="MEDIA_CACHE_DB_PATH",
     )
     media_cache_pipeline_version: str = Field(
         default="1",
         min_length=1,
         max_length=64,
-        description="Версия пайплайна для инвалидации записей кэша",
+        description="Pipeline version used for cache record invalidation",
         validation_alias="MEDIA_CACHE_PIPELINE_VERSION",
     )
     hint_on_suspicious_url_text: bool = Field(
         default=False,
-        description="Ответить подсказкой, если в тексте похоже на URL, но ссылка не распознана",
+        description="Reply with a hint when text looks like URL but no URL is recognized",
         validation_alias="HINT_ON_SUSPICIOUS_URL_TEXT",
     )
     use_webhook: bool = Field(default=False, validation_alias="USE_WEBHOOK")
@@ -176,14 +176,14 @@ class Settings(BaseSettings):
     metrics_http_bind: str = Field(
         default="127.0.0.1",
         min_length=1,
-        description="Адрес bind для /metrics и health (0.0.0.0 в Docker)",
+        description="Bind address for /metrics and health (0.0.0.0 in Docker)",
         validation_alias="METRICS_HTTP_BIND",
     )
     metrics_http_port: int | None = Field(
         default=None,
         ge=1,
         le=65535,
-        description="Порт HTTP для Prometheus и /health; None — сервер не поднимается",
+        description="HTTP port for Prometheus and /health; None disables server startup",
         validation_alias="METRICS_HTTP_PORT",
     )
 

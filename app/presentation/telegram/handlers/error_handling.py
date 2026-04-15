@@ -1,4 +1,4 @@
-"""Глобальный обработчик ошибок Application и уведомление пользователя."""
+"""Global Application error handler and user notification."""
 
 from __future__ import annotations
 
@@ -32,9 +32,9 @@ def _resolve_error_locale(context: ContextTypes.DEFAULT_TYPE, update: Update) ->
 
 
 async def on_application_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Логирует исключение; по возможности отвечает пользователю на его языке."""
+    """Logs exception and replies to user in their locale when possible."""
     err = context.error
-    logger.exception("Необработанное исключение при обработке update", exc_info=err)
+    logger.exception("Unhandled exception while processing update", exc_info=err)
 
     if not isinstance(update, Update):
         return
@@ -73,4 +73,4 @@ async def on_application_error(update: object, context: ContextTypes.DEFAULT_TYP
                 is_personal=True,
             )
     except TelegramError:
-        logger.debug("Не удалось уведомить пользователя об ошибке", exc_info=True)
+        logger.debug("Failed to notify user about the error", exc_info=True)
