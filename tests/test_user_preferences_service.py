@@ -9,6 +9,7 @@ from app.infrastructure.user_preferences.sqlite_repository import (
 def test_effective_preferences_merge_with_defaults(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("BOT_TOKEN", "test-token")
     monkeypatch.setenv("SEND_ORIGINAL_CAPTION", "false")
+    monkeypatch.setenv("SEND_ORIGINAL_LINK", "true")
     monkeypatch.setenv("PREFER_VIDEO_NOTE", "true")
     monkeypatch.setenv("DEFAULT_LOCALE", "en")
     monkeypatch.setenv("SUPPORTED_LOCALES", "en,ru")
@@ -20,12 +21,20 @@ def test_effective_preferences_merge_with_defaults(monkeypatch, tmp_path) -> Non
 
     effective = svc.get_effective(1001)
     assert effective.send_original_caption is False
+    assert effective.send_original_link is True
     assert effective.prefer_video_note is True
     assert effective.language_code == "en"
 
-    repo.upsert(UserPreferences(user_id=1001, send_original_caption=True))
+    repo.upsert(
+        UserPreferences(
+            user_id=1001,
+            send_original_caption=True,
+            send_original_link=False,
+        )
+    )
     effective2 = svc.get_effective(1001)
     assert effective2.send_original_caption is True
+    assert effective2.send_original_link is False
     assert effective2.prefer_video_note is True
     assert effective2.language_code == "en"
 
@@ -33,6 +42,7 @@ def test_effective_preferences_merge_with_defaults(monkeypatch, tmp_path) -> Non
 def test_toggle_and_reset_overrides(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("BOT_TOKEN", "test-token")
     monkeypatch.setenv("SEND_ORIGINAL_CAPTION", "false")
+    monkeypatch.setenv("SEND_ORIGINAL_LINK", "false")
     monkeypatch.setenv("PREFER_VIDEO_NOTE", "false")
     monkeypatch.setenv("DEFAULT_LOCALE", "en")
     monkeypatch.setenv("SUPPORTED_LOCALES", "en,ru")
@@ -44,12 +54,15 @@ def test_toggle_and_reset_overrides(monkeypatch, tmp_path) -> None:
 
     s1 = svc.toggle_send_original_caption(1010)
     assert s1.send_original_caption is True
-    s2 = svc.toggle_prefer_video_note(1010)
-    assert s2.prefer_video_note is True
-    s3 = svc.reset_overrides(1010)
-    assert s3.send_original_caption is False
-    assert s3.prefer_video_note is False
-    assert s3.language_code == "en"
+    s2 = svc.toggle_send_original_link(1010)
+    assert s2.send_original_link is True
+    s3 = svc.toggle_prefer_video_note(1010)
+    assert s3.prefer_video_note is True
+    s4 = svc.reset_overrides(1010)
+    assert s4.send_original_caption is False
+    assert s4.send_original_link is False
+    assert s4.prefer_video_note is False
+    assert s4.language_code == "en"
 
 
 def test_resolve_locale_priority(monkeypatch, tmp_path) -> None:

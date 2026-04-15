@@ -15,6 +15,7 @@ from .common import (
 )
 
 _SETTINGS_CAPTION = "settings:toggle:caption"
+_SETTINGS_LINK = "settings:toggle:link"
 _SETTINGS_VIDEO_NOTE = "settings:toggle:video_note"
 _SETTINGS_RESET = "settings:reset"
 _SETTINGS_LANGUAGE = "settings:toggle:language"
@@ -23,6 +24,7 @@ _SETTINGS_LANGUAGE = "settings:toggle:language"
 def _settings_markup(locale: str, alt_locale: str | None) -> InlineKeyboardMarkup:
     rows = [
         [InlineKeyboardButton(t(locale, "settings_btn_caption"), callback_data=_SETTINGS_CAPTION)],
+        [InlineKeyboardButton(t(locale, "settings_btn_link"), callback_data=_SETTINGS_LINK)],
         [InlineKeyboardButton(t(locale, "settings_btn_video_note"), callback_data=_SETTINGS_VIDEO_NOTE)],
     ]
     if alt_locale:
@@ -47,6 +49,7 @@ def _render_settings_text(
     *,
     locale: str,
     send_original_caption: bool,
+    send_original_link: bool,
     prefer_video_note: bool,
 ) -> str:
     language_name, language_flag = locale_label(locale)
@@ -58,6 +61,11 @@ def _render_settings_text(
                 locale,
                 "settings_caption_line",
                 state=_state_label(locale, send_original_caption),
+            ),
+            t(
+                locale,
+                "settings_link_line",
+                state=_state_label(locale, send_original_link),
             ),
             t(
                 locale,
@@ -89,6 +97,7 @@ async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         _render_settings_text(
             locale=locale,
             send_original_caption=prefs.send_original_caption,
+            send_original_link=prefs.send_original_link,
             prefer_video_note=prefs.prefer_video_note,
         ),
         reply_markup=_settings_markup(locale, alt_locale),
@@ -115,6 +124,9 @@ async def on_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if q.data == _SETTINGS_CAPTION:
         prefs = svc.toggle_send_original_caption(uid)
         await q.answer(t(locale, "settings_updated_caption"))
+    elif q.data == _SETTINGS_LINK:
+        prefs = svc.toggle_send_original_link(uid)
+        await q.answer(t(locale, "settings_updated_link"))
     elif q.data == _SETTINGS_VIDEO_NOTE:
         prefs = svc.toggle_prefer_video_note(uid)
         await q.answer(t(locale, "settings_updated_video_note"))
@@ -144,6 +156,7 @@ async def on_settings_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         _render_settings_text(
             locale=locale,
             send_original_caption=prefs.send_original_caption,
+            send_original_link=prefs.send_original_link,
             prefer_video_note=prefs.prefer_video_note,
         ),
         reply_markup=_settings_markup(locale, alt_locale),

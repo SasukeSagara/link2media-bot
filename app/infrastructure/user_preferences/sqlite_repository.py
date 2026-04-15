@@ -18,7 +18,12 @@ class SQLiteUserPreferencesRepository:
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT user_id, send_original_caption, prefer_video_note, language_code
+                SELECT
+                    user_id,
+                    send_original_caption,
+                    send_original_link,
+                    prefer_video_note,
+                    language_code
                 FROM user_preferences
                 WHERE user_id = ?
                 """,
@@ -29,18 +34,26 @@ class SQLiteUserPreferencesRepository:
         return UserPreferences(
             user_id=int(row[0]),
             send_original_caption=self._to_bool_or_none(row[1]),
-            prefer_video_note=self._to_bool_or_none(row[2]),
-            language_code=self._to_text_or_none(row[3]),
+            send_original_link=self._to_bool_or_none(row[2]),
+            prefer_video_note=self._to_bool_or_none(row[3]),
+            language_code=self._to_text_or_none(row[4]),
         )
 
     def upsert(self, prefs: UserPreferences) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO user_preferences (user_id, send_original_caption, prefer_video_note, language_code)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO user_preferences (
+                    user_id,
+                    send_original_caption,
+                    send_original_link,
+                    prefer_video_note,
+                    language_code
+                )
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     send_original_caption = excluded.send_original_caption,
+                    send_original_link = excluded.send_original_link,
                     prefer_video_note = excluded.prefer_video_note,
                     language_code = excluded.language_code,
                     updated_at = CURRENT_TIMESTAMP
@@ -48,6 +61,7 @@ class SQLiteUserPreferencesRepository:
                 (
                     prefs.user_id,
                     self._to_db_bool(prefs.send_original_caption),
+                    self._to_db_bool(prefs.send_original_link),
                     self._to_db_bool(prefs.prefer_video_note),
                     self._to_db_text(prefs.language_code),
                 ),
@@ -73,12 +87,14 @@ class SQLiteUserPreferencesRepository:
                 CREATE TABLE IF NOT EXISTS user_preferences (
                     user_id INTEGER PRIMARY KEY,
                     send_original_caption INTEGER NULL,
+                    send_original_link INTEGER NULL,
                     prefer_video_note INTEGER NULL,
                     language_code TEXT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            self._ensure_column(conn, "send_original_link", "INTEGER NULL")
             self._ensure_column(conn, "language_code", "TEXT NULL")
 
     @staticmethod

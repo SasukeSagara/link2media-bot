@@ -20,6 +20,11 @@ class UserPreferencesService:
                 if prefs.send_original_caption is not None
                 else self._settings.send_original_caption
             ),
+            send_original_link=(
+                prefs.send_original_link
+                if prefs.send_original_link is not None
+                else self._settings.send_original_link
+            ),
             prefer_video_note=(
                 prefs.prefer_video_note
                 if prefs.prefer_video_note is not None
@@ -34,6 +39,11 @@ class UserPreferencesService:
     def toggle_send_original_caption(self, user_id: int) -> EffectiveUserPreferences:
         current = self.get_effective(user_id)
         self._set_override(user_id, send_original_caption=not current.send_original_caption)
+        return self.get_effective(user_id)
+
+    def toggle_send_original_link(self, user_id: int) -> EffectiveUserPreferences:
+        current = self.get_effective(user_id)
+        self._set_override(user_id, send_original_link=not current.send_original_link)
         return self.get_effective(user_id)
 
     def toggle_prefer_video_note(self, user_id: int) -> EffectiveUserPreferences:
@@ -78,6 +88,7 @@ class UserPreferencesService:
         user_id: int,
         *,
         send_original_caption: bool | None = None,
+        send_original_link: bool | None = None,
         prefer_video_note: bool | None = None,
         language_code: str | None = None,
         force_language_null: bool = False,
@@ -90,6 +101,11 @@ class UserPreferencesService:
                     send_original_caption
                     if send_original_caption is not None
                     else current.send_original_caption
+                ),
+                send_original_link=(
+                    send_original_link
+                    if send_original_link is not None
+                    else current.send_original_link
                 ),
                 prefer_video_note=(
                     prefer_video_note

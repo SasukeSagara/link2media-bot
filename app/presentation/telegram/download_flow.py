@@ -133,7 +133,7 @@ async def run_chat_url_flow(
                     base_caption = tiktok_caption_from_page_or_oembed(url)
             cap = build_caption_payload(
                 base_caption=base_caption,
-                include_original_link=prefs.send_original_caption and s.send_original_link,
+                include_original_link=prefs.send_original_caption and prefs.send_original_link,
                 original_url=url,
                 link_text=t(locale, "original_link_text"),
                 locale=locale,
@@ -209,7 +209,7 @@ async def run_chat_url_flow(
     if prepared.kind == "gallery":
         caption_payload = build_caption_payload(
             base_caption=prepared.caption,
-            include_original_link=prefs.send_original_caption and s.send_original_link,
+            include_original_link=prefs.send_original_caption and prefs.send_original_link,
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
@@ -279,7 +279,7 @@ async def run_chat_url_flow(
         if prefs.prefer_video_note and path.suffix.lower() == ".mp4":
             vn_payload = build_caption_payload(
                 base_caption=prepared.caption,
-                include_original_link=prefs.send_original_caption and s.send_original_link,
+                include_original_link=prefs.send_original_caption and prefs.send_original_link,
                 original_url=url,
                 link_text=t(locale, "original_link_text"),
                 locale=locale,
@@ -308,7 +308,7 @@ async def run_chat_url_flow(
                 )
                 fb_payload = build_caption_payload(
                     base_caption=prepared.caption,
-                    include_original_link=prefs.send_original_caption and s.send_original_link,
+                    include_original_link=prefs.send_original_caption and prefs.send_original_link,
                     original_url=url,
                     link_text=t(locale, "original_link_text"),
                     locale=locale,
@@ -370,7 +370,7 @@ async def run_chat_url_flow(
         else:
             caption_payload = build_caption_payload(
                 base_caption=prepared.caption,
-                include_original_link=prefs.send_original_caption and s.send_original_link,
+                include_original_link=prefs.send_original_caption and prefs.send_original_link,
                 original_url=url,
                 link_text=t(locale, "original_link_text"),
                 locale=locale,
@@ -479,7 +479,7 @@ async def run_inline_query_flow(
 
         caption_payload = build_caption_payload(
             base_caption=base_caption,
-            include_original_link=prefs.send_original_caption and s.send_original_link,
+            include_original_link=prefs.send_original_caption and prefs.send_original_link,
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
@@ -552,7 +552,7 @@ async def run_inline_query_flow(
         user_id = q.from_user.id
         caption_payload = build_caption_payload(
             base_caption=meta.caption if prefs.send_original_caption else None,
-            include_original_link=prefs.send_original_caption and s.send_original_link,
+            include_original_link=prefs.send_original_caption and prefs.send_original_link,
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
@@ -654,7 +654,7 @@ async def run_inline_query_flow(
 
         caption_payload = build_caption_payload(
             base_caption=(meta.caption if prefs.send_original_caption else None),
-            include_original_link=prefs.send_original_caption and s.send_original_link,
+            include_original_link=prefs.send_original_caption and prefs.send_original_link,
             original_url=url,
             link_text=t(locale, "original_link_text"),
             locale=locale,
